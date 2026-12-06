@@ -60,13 +60,23 @@ if ! pg psql "$SRC" -At -v ON_ERROR_STOP=1 -c "show server_version" > "$OUT/serv
   diagnose_url; exit 2
 fi
 echo "PostgreSQL $(cat "$OUT/server-version.txt")"
-pg psql "$SRC" -At -v ON_ERROR_STOP=1 -f .github/backup/counts.sql > "$OUT/counts.txt"
-echo "표 $(wc -l < "$OUT/counts.txt")개, 행 $(awk '{s+=$2} END {print s}' "$OUT/counts.txt")개"
-
 echo "== 2/4 덤프"
-pg pg_dump "$SRC" --schema-only --no-owner --no-privileges -n public -f "/w/$OUT/public-schema.sql"
-pg pg_dump "$SRC" --data-only --format=custom --no-owner --no-privileges \
-  -t 'public.*' -t auth.users -t auth.identities -f "/w/$OUT/data.dump"
+# 덤프 도중 누가 입출고·가입하면 집계와 덤프가 어긋나므로, 덤프 전후 행 수가 같을 때까지 최대 3번 시도
+for try in 1 2 3; do
+  pg psql "$SRC" -At -v ON_ERROR_STOP=1 -f .github/backup/counts.sql > "$OUT/counts.txt"
+  pg pg_dump "$SRC" --schema-only --no-owner --no-privileges -n public -f "/w/$OUT/public-schema.sql"
+  pg pg_dump "$SRC" --data-only --format=custom --no-owner --no-privileges \
+    -t 'public.*' -t auth.users -t auth.identities -f "/w/$OUT/data.dump"
+  pg psql "$SRC" -At -v ON_ERROR_STOP=1 -f .github/backup/counts.sql > counts-after.txt
+  if cmp -s "$OUT/counts.txt" counts-after.txt; then break; fi
+  echo "덤프 중 데이터가 바뀌어 다시 시도합니다 ($try/3)"
+  if [ "$try" = 3 ]; then
+    echo "::error::사용 중 변경이 계속되어 일관된 백업을 받지 못했습니다. 잠시 뒤 다시 실행하세요."; exit 1
+  fi
+  sleep 20
+done
+rm -f counts-after.txt
+echo "표 $(wc -l < "$OUT/counts.txt")개, 행 $(awk '{s+=$2} END {print s}' "$OUT/counts.txt")개"
 cp supabase/schema.sql "$OUT/schema-repo.sql"
 {
   echo "백업 시각(한국): $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M')"
