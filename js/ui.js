@@ -1,0 +1,294 @@
+// 공통 UI 도우미
+export const store = {
+  api: null, me: null, locations: [], settings: {}, alertCount: 0, categories: [],
+};
+
+export const STATUSES = ['미개봉', '개봉', '사용중', '소분', '보류', '폐기대기'];
+export const TX_TYPES = ['입고', '출고', '이동', '소분', '상태변경', '실사조정', '폐기'];
+
+export function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+export const $ = (sel, root = document) => root.querySelector(sel);
+export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+export function fmtQty(n) {
+  const x = Number(n);
+  if (!isFinite(x)) return '';
+  return (Math.round(x * 1000) / 1000).toLocaleString('ko-KR', { maximumFractionDigits: 3 });
+}
+// 날짜만 있는 값(유효기간 등)은 그대로, 시각이 있는 값(DB 의 UTC 시각)은 이 컴퓨터 시간대(한국) 날짜로
+export function fmtDate(d) {
+  if (!d) return '';
+  const s = String(d);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const t = d instanceof Date ? d : new Date(s);
+  if (isNaN(t)) return s.slice(0, 10);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}`;
+}
+// 재고: 사용 가능(만료·보류·폐기대기 제외) 기준. 총량과 다르면 함께 표시, 주문중 남은 수량은 '입고 예정'
+export const availableOf = (p) => Number(p.available ?? p.total ?? 0);
+export const isLowStock = (p) => p.min_stock > 0 && availableOf(p) <= Number(p.min_stock);
+export function stockText(p, { incoming = true } = {}) {
+  const avail = availableOf(p), total = Number(p.total ?? avail);
+  let h = `<b>${fmtQty(avail)}</b> ${esc(p.unit)}`;
+  if (Math.abs(total - avail) > 1e-9) h += ` <span class="muted small" title="만료·보류·폐기대기를 포함한 실제 보관량">(총 ${fmtQty(total)})</span>`;
+  if (incoming && Number(p.incoming) > 0) h += ` <span class="badge blue" title="주문중인 주문의 남은 수량">입고 예정 ${fmtQty(p.incoming)}</span>`;
+  return h;
+}
+export function fmtDateTime(d) {
+  if (!d) return '';
+  const t = new Date(d);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;
+}
+export function today(offset = 0) {
+  const d = new Date(); d.setDate(d.getDate() + offset);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+export function daysUntil(date) {
+  if (!date) return null;
+  const a = new Date(today() + 'T00:00:00'), b = new Date(String(date).slice(0, 10) + 'T00:00:00');
+  return Math.round((b - a) / 86400000);
+}
+export function warnDays() { return Number(store.settings.expiry_warn_days ?? 30) || 30; }
+export function expiryBadge(date) {
+  const d = daysUntil(date);
+  if (d === null) return '<span class="muted">-</span>';
+  if (d < 0) return `<span class="badge red" title="${-d}일 지남">${esc(fmtDate(date))} 만료</span>`;
+  if (d <= warnDays()) return `<span class="badge orange" title="${d}일 남음">${esc(fmtDate(date))} (D-${d})</span>`;
+  return esc(fmtDate(date));
+}
+export function statusBadge(s) {
+  const cls = { 미개봉: 'gray', 개봉: 'blue', 사용중: 'blue', 소분: 'purple', 보류: 'orange', 폐기대기: 'red' }[s] || 'gray';
+  return `<span class="badge ${cls}">${esc(s)}</span>`;
+}
+
+// ---------- 토스트 ----------
+export function toast(msg, type = 'ok') {
+  let box = $('#toasts');
+  if (!box) { box = document.createElement('div'); box.id = 'toasts'; document.body.append(box); }
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  box.append(el);
+  setTimeout(() => el.remove(), type === 'error' ? 6000 : 3000);
+}
+
+// ---------- 모달 ----------
+// body: HTML 문자열 (form 요소 포함), onSubmit(form, data) 이 값을 반환하면 닫힘. 예외시 메시지 표시.
+// - 저장(onSubmit) 중에는 취소·✕·Esc 로 닫히지 않음: 닫히면 "취소"로 처리되는데 서버에는 반영되어 같은 작업을 또 하게 됨
+// - 같은 창(제목·내용 동일)이 이미 떠 있으면 또 띄우지 않음: 버튼을 연달아 눌러 창이 겹치는 것 방지
+// - 화면(메뉴)이 바뀌면 closeModals() 로 모두 닫음: 뒤로 가기 등으로 창만 남는 것 방지
+const openModals = new Set();
+export function closeModals() { for (const m of [...openModals]) m.leave(); }
+export function modal({ title, body, submitLabel = '확인', cancelLabel = '취소', onSubmit, onOpen, wide = false, danger = false }) {
+  const sig = `${title}\u0000${body}`;
+  for (const m of openModals) if (m.sig === sig) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'modal' + (wide ? ' wide' : '');
+    dlg.innerHTML = `
+      <form method="dialog" novalidate>
+        <header><h3>${esc(title)}</h3><button type="button" class="icon-btn" data-close aria-label="닫기">✕</button></header>
+        <div class="modal-body">${body}</div>
+        <p class="form-error" hidden></p>
+        <footer>
+          ${cancelLabel ? `<button type="button" class="btn" data-close>${esc(cancelLabel)}</button>` : ''}
+          ${onSubmit ? `<button type="submit" class="btn ${danger ? 'danger' : 'primary'}">${esc(submitLabel)}</button>` : ''}
+        </footer>
+      </form>`;
+    document.body.append(dlg);
+    const form = $('form', dlg);
+    const errEl = $('.form-error', dlg);
+    let result, finished = false, busy = false, left = false;
+    const entry = { sig, leave: () => { left = true; if (!busy) dlg.close(); } };   // 저장 중이면 끝난 뒤 닫음
+    openModals.add(entry);
+    // 'close' 이벤트가 늦거나 오지 않는 환경(백그라운드 탭 등)에서도 확실히 끝나도록 직접 정리
+    const finish = () => { if (finished) return; finished = true; openModals.delete(entry); dlg.dispatchEvent(new Event('modal-done')); dlg.remove(); resolve(result); };
+    const nativeClose = dlg.close.bind(dlg);
+    dlg.close = () => { if (dlg.open) nativeClose(); finish(); };   // 다른 코드가 dlg.close() 를 불러도 정리되도록
+    const close = (v) => { result = v; dlg.close(); };
+    const closeBtns = $$('[data-close]', dlg);
+    dlg.addEventListener('cancel', (e) => { if (busy) e.preventDefault(); });   // 저장 중 Esc 무시
+    dlg.addEventListener('close', () => {   // Esc 키 등 브라우저가 닫는 경우
+      if (busy && !finished) { try { dlg.showModal(); } catch { /* 이미 열려 있음 */ } return; }
+      finish();
+    });
+    closeBtns.forEach((b) => b.addEventListener('click', () => { if (!busy) close(undefined); }));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (busy) return;
+      if (!onSubmit) return close(true);
+      if (!form.checkValidity()) { form.reportValidity(); return; }
+      const btn = $('button[type=submit]', form);
+      busy = true; btn.disabled = true; closeBtns.forEach((b) => { b.disabled = true; }); errEl.hidden = true;
+      let done = false, r;
+      try {
+        const data = Object.fromEntries(new FormData(form).entries());
+        r = await onSubmit(form, data);
+        done = r !== false;
+      } catch (err) {
+        errEl.textContent = err.message; errEl.hidden = false;
+        if (left) toast(err.message, 'error');   // 화면이 바뀌어 창을 닫을 것이므로 오류는 알림으로 남김
+      } finally { busy = false; btn.disabled = false; closeBtns.forEach((b) => { b.disabled = false; }); }
+      if (done) close(r ?? true); else if (left) close(undefined);
+    });
+    dlg.showModal();
+    onOpen?.(dlg);
+    const first = $('input:not([type=hidden]):not([readonly]), select, textarea', dlg);
+    first?.focus();
+  });
+}
+
+export async function confirmBox(title, message, { danger = false, label = '확인' } = {}) {
+  return !!(await modal({ title, body: `<p>${message}</p>`, submitLabel: label, danger, onSubmit: () => true }));
+}
+// 다른 사람이 실사 중인 위치에서 입출고하면 한 번 확인 (막지는 않음. 실사 쪽은 제출할 때 다시 세도록 안내됨)
+export async function confirmNotCounting(locationIds) {
+  const ids = [...new Set((locationIds || []).map(Number).filter((x) => x > 0))];
+  if (!ids.length) return true;
+  let list = [];
+  try { list = await store.api.rpc('active_stocktakes', { p_locations: ids }); } catch { return true; }   // 확인 못 하면 그냥 진행
+  if (!list?.length) return true;
+  const who = list.map((s) => `<b>${esc(s.location)}</b> — ${esc(s.user_name || '')}님, ${fmtDateTime(s.started_at)} 시작`).join('<br>');
+  return confirmBox('실사 진행 중인 위치', `${who}<br><br>지금 입출고하면 그 실사에서 이 항목을 다시 세야 할 수 있습니다. 계속할까요?`, { label: '계속' });
+}
+// 수량 칸에 바코드가 찍히거나 자릿수를 잘못 넣은 경우를 걸러내기 위한 확인 (막지는 않음)
+export const LARGE_QTY = 100000;
+export async function confirmLargeQty(qty, unit = '') {
+  if (!(Number(qty) >= LARGE_QTY)) return true;
+  return confirmBox('수량 확인', `수량이 <b>${fmtQty(qty)} ${esc(unit)}</b> 입니다. 매우 큰 값인데 맞습니까?<br><span class="muted small">수량 칸에 바코드가 찍혔거나 자릿수가 잘못 들어갔을 수 있습니다.</span>`, { label: '맞습니다' });
+}
+
+// ---------- 보관위치 ----------
+export function locationTree(includeInactive = false) {
+  const list = store.locations.filter((l) => includeInactive || l.active);
+  const byParent = new Map();
+  for (const l of list) {
+    const k = l.parent_id ?? 0;
+    if (!byParent.has(k)) byParent.set(k, []);
+    byParent.get(k).push(l);
+  }
+  for (const arr of byParent.values()) arr.sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'ko'));
+  const walk = (pid, depth) => (byParent.get(pid) || []).flatMap((l) => [{ ...l, depth }, ...walk(l.id, depth + 1)]);
+  return walk(0, 0);
+}
+export function locationOptions(selected, { blank = '' } = {}) {
+  const opts = locationTree().map((l) =>
+    `<option value="${l.id}" ${String(l.id) === String(selected) ? 'selected' : ''}>${esc(l.path)}</option>`);
+  return (blank ? `<option value="">${esc(blank)}</option>` : '') + opts.join('');
+}
+export function locationPath(id) { return store.locations.find((l) => l.id === Number(id))?.path ?? ''; }
+export function descendantIds(id) {
+  const out = new Set([Number(id)]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const l of store.locations) if (l.parent_id && out.has(l.parent_id) && !out.has(l.id)) { out.add(l.id); grew = true; }
+  }
+  return out;
+}
+
+export function options(list, selected, blank) {
+  return (blank !== undefined ? `<option value="">${esc(blank)}</option>` : '') +
+    list.map((v) => `<option ${v === selected ? 'selected' : ''}>${esc(v)}</option>`).join('');
+}
+
+export async function refreshBootstrap() {
+  const b = await store.api.rpc('bootstrap');
+  store.me = b.me; store.locations = b.locations || []; store.settings = b.settings || {}; store.categories = b.categories || [];
+  return b;
+}
+
+// ---------- 분류 (대분류 + 선택 세부분류, 관리자가 편집) ----------
+export function categoryNames(includeHidden = false) {
+  return store.categories.filter((c) => includeHidden || c.active).map((c) => c.name);
+}
+export function subNames(cat, includeHidden = false) {
+  return (store.categories.find((c) => c.name === cat)?.subs || []).filter((s) => includeHidden || s.active).map((s) => s.name);
+}
+export function catTag(cat, sub) {
+  return `<span class="tag">${esc(cat)}${sub ? `<span class="tag-sub"> · ${esc(sub)}</span>` : ''}</span>`;
+}
+export const catText = (cat, sub) => (sub ? `${cat} · ${sub}` : cat || '');
+// 필터: '' 전체 / 'c:대분류' / 's:대분류|세부분류'
+export function categoryFilterOptions(selected = '') {
+  return `<option value="">전체 분류</option>` + store.categories.filter((c) => c.active).map((c) =>
+    `<option value="c:${esc(c.name)}" ${selected === `c:${c.name}` ? 'selected' : ''}>${esc(c.name)}</option>` +
+    c.subs.filter((s) => s.active).map((s) => `<option value="s:${esc(c.name)}|${esc(s.name)}" ${selected === `s:${c.name}|${s.name}` ? 'selected' : ''}>　└ ${esc(s.name)}</option>`).join('')).join('');
+}
+export function matchCategory(filter, cat, sub) {
+  if (!filter) return true;
+  if (filter.startsWith('c:')) return cat === filter.slice(2);
+  const [c, s] = filter.slice(2).split('|');
+  return cat === c && sub === s;
+}
+// 제품 폼용: 대분류 select + 세부분류 select(선택). bindCategorySelects 로 연동
+export function categorySelects(cat, sub, { catName = 'category', subName = 'subcategory', required = true } = {}) {
+  const cats = categoryNames();
+  if (cat && !cats.includes(cat)) cats.push(cat); // 숨김 처리된 분류를 쓰는 기존 제품
+  const current = cat || cats[0];
+  return `
+    <label>분류 ${required ? '*' : ''}<select name="${catName}" ${required ? 'required' : ''}>${cats.map((c) => `<option ${c === current ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+    <label><span>세부분류 <small class="muted">(선택)</small></span><select name="${subName}">${subOptions(current, sub)}</select></label>`;
+}
+function subOptions(cat, sub) {
+  const subs = subNames(cat);
+  if (sub && !subs.includes(sub)) subs.push(sub);
+  return `<option value="">(없음)</option>` + subs.map((s) => `<option ${s === sub ? 'selected' : ''}>${esc(s)}</option>`).join('');
+}
+export function bindCategorySelects(root, { catName = 'category', subName = 'subcategory' } = {}) {
+  const c = root.querySelector(`[name=${catName}]`), s = root.querySelector(`[name=${subName}]`);
+  if (!c || !s) return;
+  const sync = () => { s.innerHTML = subOptions(c.value, ''); s.disabled = !subNames(c.value).length; };
+  c.addEventListener('change', sync);
+  s.disabled = !subNames(c.value).length && !s.value;
+}
+
+export async function refreshAlertBadge() {
+  try {
+    const alerts = await store.api.rpc('get_alerts');
+    store.alertCount = alerts.filter((a) => !a.ack).length;
+    const el = $('#alert-badge');
+    if (el) { el.textContent = store.alertCount; el.hidden = store.alertCount === 0; }
+    store.api.rpc('list_orders').then((orders) => {
+      // 발주를 기다리는 요청 건수
+      const n = orders.filter((o) => o.status === '요청').length;
+      const ob = $('#order-badge'); if (ob) { ob.textContent = n; ob.hidden = n === 0; }
+    }).catch(() => {});
+    return alerts;
+  } catch (err) { console.error(err); return null; }   // null = 불러오지 못함 ("경고 없음"과 구분해서 표시)
+}
+
+export function debounce(fn, ms = 200) {
+  let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+let XLSXmod;
+export async function loadXLSX() {
+  XLSXmod ??= await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
+  return XLSXmod;
+}
+export async function downloadXlsx(filename, sheets) {
+  const XLSX = await loadXLSX();
+  const wb = XLSX.utils.book_new();
+  for (const [name, rows] of Object.entries(sheets)) {
+    const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{}]);
+    const keys = Object.keys(rows[0] || {});
+    ws['!cols'] = keys.map((k) => ({ wch: Math.min(40, Math.max(k.length * 2, ...rows.slice(0, 200).map((r) => String(r[k] ?? '').length)) + 2) }));
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  }
+  XLSX.writeFile(wb, filename);
+}
+
+// 출고 용도 자동 제안 목록 (datalist#purpose-list)
+export async function refreshPurposes() {
+  try {
+    const list = await store.api.rpc('list_purposes');
+    const dl = document.getElementById('purpose-list');
+    if (dl) dl.innerHTML = list.map((v) => `<option value="${esc(v)}">`).join('');
+  } catch { /* 무시 */ }
+}

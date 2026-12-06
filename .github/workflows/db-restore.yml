@@ -1,0 +1,59 @@
+# DB 복원 — 수동 실행 전용. 백업을 "새로 만든" Supabase 프로젝트에 되살림 (운영 DB 덮어쓰기는 막혀 있음)
+# 순서: README 'DB 백업 · 복원' 참고
+#   1) 새 Supabase 프로젝트 생성 → 백업 속 schema-repo.sql 을 SQL Editor 에서 실행 (아무도 가입하지 않은 상태)
+#   2) Secrets 에 RESTORE_DB_URL(새 프로젝트 Session pooler 주소) 추가
+#   3) 이 작업 실행: 백업 실행 번호(run id) + 새 프로젝트 ref 입력
+name: DB restore
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup_run_id:
+        description: '복원할 백업 실행 번호 (Actions > DB backup > 해당 실행 주소 끝의 숫자)'
+        required: true
+      confirm_ref:
+        description: '확인: 복원 대상 새 프로젝트의 ref (Project URL 의 https://<ref>.supabase.co)'
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check target
+        env:
+          TARGET: ${{ secrets.RESTORE_DB_URL }}
+          LIVE: ${{ secrets.SUPABASE_DB_URL }}
+          CONFIRM: ${{ inputs.confirm_ref }}
+        run: |
+          ref() { echo "$1" | sed -nE 's#.*://postgres\.([a-z0-9]+):.*#\1#p; s#.*@db\.([a-z0-9]+)\.supabase\.co.*#\1#p' | head -1; }
+          [ -n "$TARGET" ] || { echo "::error::Secrets 에 RESTORE_DB_URL 이 없습니다."; exit 1; }
+          T=$(ref "$TARGET"); L=$(ref "${LIVE:-}")
+          [ -n "$T" ] || { echo "::error::RESTORE_DB_URL 형식을 알 수 없습니다 (Session pooler 주소를 넣으세요)."; exit 1; }
+          [ "$T" = "$CONFIRM" ] || { echo "::error::입력한 ref($CONFIRM)가 RESTORE_DB_URL 의 프로젝트와 다릅니다."; exit 1; }
+          [ "$T" != "$L" ] || { echo "::error::운영 DB(SUPABASE_DB_URL)와 같은 프로젝트에는 복원할 수 없습니다. 새 프로젝트에 복원하세요."; exit 1; }
+          echo "대상 프로젝트: $T"
+      - name: Download backup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${{ inputs.backup_run_id }}" --repo "${{ github.repository }}" -D dl
+          ls -R dl
+      - name: Decrypt and restore
+        env:
+          TARGET: ${{ secrets.RESTORE_DB_URL }}
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          F=$(find dl -name '*.tgz.gpg' | head -1)
+          [ -n "$F" ] || { echo "::error::백업 파일을 찾지 못했습니다."; exit 1; }
+          mkdir -p restore-in
+          printf '%s' "$PASSPHRASE" | gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 0 -d "$F" | tar -xz -C restore-in
+          cat restore-in/README.txt
+          bash .github/backup/restore.sh "$TARGET" restore-in
+          rm -rf restore-in dl

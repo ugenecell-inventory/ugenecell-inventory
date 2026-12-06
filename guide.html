@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>사용 방법 · UGENECELL 재고관리 시스템</title>
+<style>
+  :root {
+    --brand: #147FB3; --brand-2: #01ACEE; --brand-soft: #E8F4FA;
+    --ink: #16212C; --muted: #5F6B77; --line: #E2E8EE; --bg: #F6F8FA; --card: #fff;
+    --green: #1F9D55; --green-soft: #E7F6EE; --orange: #C9700B; --orange-soft: #FDF2E4;
+    --red: #D0342C; --red-soft: #FCEBEA; --purple: #7A4CC2; --purple-soft: #F1ECFA;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.7; font-size: 15px;
+    font-family: "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; word-break: keep-all; }
+  .wrap { display: grid; grid-template-columns: 240px minmax(0, 1fr); max-width: 1180px; margin: 0 auto; gap: 28px; padding: 28px 24px 60px; }
+  header.top { background: linear-gradient(120deg, #0E5F87, var(--brand) 55%, var(--brand-2)); color: #fff; }
+  header.top .in { max-width: 1180px; margin: 0 auto; padding: 34px 24px 30px; }
+  header.top h1 { margin: 0 0 6px; font-size: 28px; letter-spacing: -0.02em; }
+  header.top p { margin: 0; opacity: .9; }
+  header.top .meta { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+  header.top .meta span { background: rgba(255,255,255,.16); border-radius: 999px; padding: 3px 12px; font-size: 13px; }
+  nav.toc { position: sticky; top: 20px; align-self: start; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 14px; font-size: 14px; }
+  nav.toc b { display: block; margin: 0 6px 6px; font-size: 13px; color: var(--muted); }
+  nav.toc a { display: block; padding: 5px 8px; border-radius: 8px; color: var(--ink); text-decoration: none; }
+  nav.toc a:hover { background: var(--brand-soft); color: var(--brand); }
+  table.quick td:last-child { white-space: nowrap; width: 1%; }
+  a.go { display: flex; align-items: center; gap: 7px; padding: 3px 8px 3px 4px; margin: 1px 0; border-radius: 8px; color: var(--ink); text-decoration: none; font-size: 13.5px; }
+  a.go:hover { background: var(--brand-soft); color: var(--brand); }
+  a.go .n { min-width: 22px; text-align: center; background: var(--brand-soft); color: var(--brand); border-radius: 6px; font-size: 12px; font-weight: 700; padding: 1px 5px; }
+  nav.toc .sub { padding-left: 20px; font-size: 13px; color: var(--muted); }
+  main section { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 26px 30px; margin-bottom: 20px; scroll-margin-top: 16px; }
+  h2 { margin: 0 0 14px; font-size: 21px; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
+  h2 .no { background: var(--brand); color: #fff; border-radius: 8px; font-size: 13px; padding: 2px 9px; }
+  h3 { margin: 22px 0 8px; font-size: 16.5px; }
+  p { margin: 8px 0; }
+  ul, ol { margin: 8px 0; padding-left: 22px; }
+  li { margin: 3px 0; }
+  code, kbd { background: #EEF2F5; border-radius: 5px; padding: 1px 6px; font-size: 13.5px; }
+  .btn { display: inline-block; border: 1px solid #C9D3DC; background: #fff; border-radius: 7px; padding: 0 8px; font-size: 13px; font-weight: 600; line-height: 1.75; white-space: nowrap; }
+  .btn.p { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .menu { display: inline-block; background: var(--brand-soft); color: var(--brand); border-radius: 6px; padding: 0 7px; font-weight: 700; font-size: 13.5px; white-space: nowrap; }
+  .badge { display: inline-block; border-radius: 999px; padding: 0 9px; font-size: 12.5px; font-weight: 700; line-height: 1.8; white-space: nowrap; }
+  .b-gray { background: #EEF1F4; color: #4C5866; } .b-blue { background: var(--brand-soft); color: var(--brand); }
+  .b-green { background: var(--green-soft); color: var(--green); } .b-orange { background: var(--orange-soft); color: var(--orange); }
+  .b-red { background: var(--red-soft); color: var(--red); } .b-purple { background: var(--purple-soft); color: var(--purple); }
+  .box { border-radius: 12px; padding: 12px 16px; margin: 12px 0; border: 1px solid; }
+  .box.tip { background: var(--brand-soft); border-color: #C6E2F1; }
+  .box.warn { background: var(--orange-soft); border-color: #F3D9B5; }
+  .box.ok { background: var(--green-soft); border-color: #C2E8D2; }
+  .box b:first-child { margin-right: 4px; }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; }
+  .flow span { background: #fff; border: 1.5px solid var(--brand); color: var(--brand); border-radius: 10px; padding: 4px 12px; font-weight: 700; font-size: 14px; }
+  .flow i { color: var(--muted); font-style: normal; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 14px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #F3F6F8; font-weight: 700; white-space: nowrap; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 12px 0; }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .card h4 { margin: 0 0 4px; font-size: 15px; }
+  .card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+  .faq dt { font-weight: 700; margin-top: 14px; }
+  .faq dd { margin: 4px 0 0; color: #33404D; }
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 10px 0 30px; }
+  @media (max-width: 860px) {
+    .wrap { grid-template-columns: 1fr; padding: 16px 12px 40px; }
+    nav.toc { position: static; }
+    main section { padding: 20px 18px; }
+    th { white-space: normal; }
+  }
+  @media print {
+    body { background: #fff; font-size: 12.5px; }
+    nav.toc { display: none; }
+    .wrap { display: block; padding: 0; }
+    header.top { color: #000; background: none; border-bottom: 2px solid var(--brand); }
+    header.top .meta span { background: #EEF2F5; }
+    main section { border: none; padding: 10px 0; break-inside: auto; }
+    h2 { break-after: avoid; }
+    .box, table, .card { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <h1>재고관리 시스템 사용 방법</h1>
+  <p>유진셀(UGENECELL) 분자진단 연구소 · 시약 · 소모품 · 시료 재고관리 · <a href="./" style="color:#fff">사이트로 가기 →</a></p>
+  <div class="meta"><span>사이트: ugenecell-inventory.github.io/ugenecell-inventory</span><span>PC · 태블릿 · 휴대폰</span><span>2026-12 기준</span></div>
+</div></header>
+
+<div class="wrap">
+<nav class="toc">
+  <b>목차</b>
+  <a href="#quick">이럴 땐 이렇게</a>
+  <a href="#start">1. 시작하기</a>
+  <a href="#basics">2. 기본 개념</a>
+  <a href="#screens">3. 메뉴 한눈에 보기</a>
+  <a href="#receive">4. 입고</a>
+  <a href="#issue">5. 출고 · 이동 · 소분</a>
+  <a href="#stock">6. 재고 현황 · 제품</a>
+  <a href="#alerts">7. 경고함</a>
+  <a href="#orders">8. 주문</a>
+  <a href="#count">9. 실사</a>
+  <a href="#history">10. 기록 · Lot 추적</a>
+  <a href="#excel">11. 엑셀</a>
+  <a href="#barcode">12. 바코드 스캔</a>
+  <a href="#admin">13. 관리자 기능</a>
+  <a href="#safety">14. 실수 방지 장치</a>
+  <a href="#faq">15. 자주 묻는 질문</a>
+</nav>
+
+<main>
+<!-- 빠른 시작 -->
+<section id="quick">
+  <h2>이럴 땐 이렇게 <small style="font-weight:400;color:var(--muted);font-size:14px">— 전체를 읽지 않아도 됩니다</small></h2>
+  <table class="quick">
+    <tr><th>상황</th><th>할 일</th><th>바로 가기</th></tr>
+    <tr><td>택배가 도착했다</td><td>주문한 것이면 <span class="menu">주문</span> → 주문 중 → <span class="btn">입고</span><br>아니면 <span class="menu">입고</span></td><td><a class="go" href="#orders"><span class="n">8</span>주문</a><a class="go" href="#receive"><span class="n">4</span>입고</a></td></tr>
+    <tr><td>실험용 시약을 꺼낸다</td><td><span class="btn">스캔 출고</span> (바코드) 또는 <span class="btn">FEFO 출고</span></td><td><a class="go" href="#issue"><span class="n">5</span>출고</a></td></tr>
+    <tr><td>시약을 여러 튜브로 나눈다</td><td><span class="menu">재고 현황</span> → 작업 메뉴 → <b>소분</b></td><td><a class="go" href="#issue"><span class="n">5</span>소분</a></td></tr>
+    <tr><td>구매할 물품이 있다</td><td><span class="menu">주문</span> → <span class="btn p">주문 요청</span></td><td><a class="go" href="#orders"><span class="n">8</span>주문</a></td></tr>
+    <tr><td>냉동고 수량이 맞지 않는다</td><td><span class="menu">실사</span> (한 개만이면 작업 메뉴 → 실사 조정)</td><td><a class="go" href="#count"><span class="n">9</span>실사</a></td></tr>
+    <tr><td>만료 시약을 발견했다</td><td><span class="menu">경고함</span> 또는 재고 현황 → 작업 메뉴 → <b>폐기</b></td><td><a class="go" href="#alerts"><span class="n">7</span>경고함</a><a class="go" href="#issue"><span class="n">5</span>폐기</a></td></tr>
+    <tr><td>어디에 있는지 찾고 싶다</td><td><span class="menu">재고 현황</span>에서 검색 (초성 가능)</td><td><a class="go" href="#stock"><span class="n">6</span>재고 현황</a></td></tr>
+    <tr><td>비밀번호를 잊었다</td><td>관리자에게 <b>임시 비밀번호</b> 요청</td><td><a class="go" href="#start"><span class="n">1</span>시작하기</a></td></tr>
+  </table>
+</section>
+
+<!-- 1 -->
+<section id="start">
+  <h2><span class="no">1</span>시작하기</h2>
+  <h3>가입과 승인</h3>
+  <ol>
+    <li>사이트에서 <span class="btn">가입 신청</span>을 누르고 이름 · 아이디 · 비밀번호를 입력합니다.<br>
+      <small>아이디는 <b>영문 소문자·숫자 2~20자</b>(예: kimsj), 비밀번호는 <b>4자 이상</b>(숫자 4자리 가능)입니다. 생일·1234·0000처럼 남이 짐작할 수 있는 숫자는 피하세요.</small></li>
+    <li>가입하면 <b>승인 대기</b> 상태가 됩니다. 관리자가 <span class="menu">관리 › 사용자</span>에서 승인하면 쓸 수 있습니다.</li>
+    <li>승인 후 로그인하면 대시보드가 열립니다.</li>
+    <li><small>예전에 <b>이메일로 가입한 계정</b>은 아이디 칸에 그 이메일을 그대로 넣고 로그인하면 됩니다.</small></li>
+  </ol>
+  <h3>비밀번호</h3>
+  <ul>
+    <li><b>바꾸기</b>: 왼쪽 아래 내 이름을 누르면 <span class="btn">비밀번호 변경</span>이 있습니다. 같은 창에서 기록에 표시될 이름도 바꿀 수 있습니다.</li>
+    <li><b>잊어버렸을 때</b>: 관리자에게 <b>임시 비밀번호</b>를 요청하세요. 임시 비밀번호로 로그인하면 새 비밀번호를 정하기 전까지는 다른 화면을 쓸 수 없습니다.</li>
+  </ul>
+  <div class="box tip"><b>휴대폰에서</b> 사이트를 홈 화면에 추가해 두면 앱처럼 쓸 수 있습니다. 바코드 스캔은 카메라 권한을 허용해야 합니다.</div>
+</section>
+
+<!-- 2 -->
+<section id="basics">
+  <h2><span class="no">2</span>기본 개념</h2>
+  <div class="grid">
+    <div class="card"><h4>제품</h4><p>회사 + Cat#로 구분되는 품목. 분류(시약·소모품·시료·기타)와 세부분류, 단위, 최소재고를 가집니다.</p></div>
+    <div class="card"><h4>Lot (재고단위)</h4><p>같은 제품이라도 <b>Lot · 유효기간 · 관리상태</b>가 다르면 따로 관리됩니다.</p></div>
+    <div class="card"><h4>보관위치</h4><p><code>냉동고 -20℃ › 2칸 › 박스 A</code>처럼 계층으로 관리합니다.</p></div>
+    <div class="card"><h4>기록</h4><p>입고 · 출고 · 이동 · 소분 · 상태변경 · 실사조정 · 폐기가 모두 남고, <b>수정·삭제할 수 없습니다.</b></p></div>
+  </div>
+  <h3>관리상태</h3>
+  <p><span class="badge b-gray">미개봉</span> <span class="badge b-blue">개봉</span> <span class="badge b-blue">사용중</span> <span class="badge b-purple">소분</span> <span class="badge b-orange">보류</span> <span class="badge b-red">폐기대기</span></p>
+  <h3>재고 숫자 읽는 법</h3>
+  <table>
+    <tr><th>사용 가능</th><td>실제로 쓸 수 있는 양. <b>만료된 것, 보류, 폐기대기는 뺍니다.</b> 재고 부족 판단과 FEFO 출고는 이 숫자 기준입니다.</td></tr>
+    <tr><th>(총 n)</th><td>사용 가능과 다를 때만 표시. 만료·보류·폐기대기까지 포함한 실제 보관량입니다.</td></tr>
+    <tr><th><span class="badge b-blue">입고 예정 n</span></th><td>주문중인 주문에서 아직 들어오지 않은 수량.</td></tr>
+  </table>
+  <h3>FEFO</h3>
+  <p><b>유효기간이 빠른 것부터</b> 꺼내 쓰는 원칙입니다. 유효기간이 같으면 이미 개봉한 것을 먼저 씁니다. 만료·보류·폐기대기 재고는 FEFO 출고 대상에서 빠집니다.</p>
+  <div class="box tip"><b>날짜 기준은 한국 시간</b>입니다. 유효기간이 어제까지인 Lot은 자정이 지나면 바로 만료로 취급됩니다.</div>
+</section>
+
+<!-- 3 -->
+<section id="screens">
+  <h2><span class="no">3</span>메뉴 한눈에 보기</h2>
+  <table>
+    <tr><th>메뉴</th><th>하는 일</th></tr>
+    <tr><td><span class="menu">대시보드</span></td><td>등록 제품 · 재고 · 만료 · 임박 · 부족 · 진행 중 주문 숫자, 최근 기록, 확인이 필요한 항목. 카드를 누르면 해당 메뉴로 이동합니다.</td></tr>
+    <tr><td><span class="menu">재고 현황</span></td><td>위치별 재고 보기, 출고 · 이동 · 소분 · 상태 변경 · 폐기 등 모든 재고 작업</td></tr>
+    <tr><td><span class="menu">입고</span></td><td>새로 들어온 물품 등록 (바코드, 새 제품 빠른 등록, 다시 입고)</td></tr>
+    <tr><td><span class="menu">제품</span></td><td>제품 목록 · 상세 · 수정, 바코드로 제품 등록</td></tr>
+    <tr><td><span class="menu">실사</span></td><td>위치별로 실물과 장부를 맞추기</td></tr>
+    <tr><td><span class="menu">기록</span></td><td>입출고 기록 · 변경 이력 · Lot 추적, 엑셀 내보내기</td></tr>
+    <tr><td><span class="menu">주문</span></td><td>주문 요청 → 발주 → 입고까지</td></tr>
+    <tr><td><span class="menu">경고함</span></td><td>유효기간 만료 · 임박, 재고 부족</td></tr>
+    <tr><td><span class="menu">엑셀</span></td><td>일괄등록, 현재 재고 · 제품 목록 · 전체 자료 내보내기</td></tr>
+    <tr><td><span class="menu">관리</span></td><td>(관리자만) 사용자 · 보관위치 · 분류 · 설정</td></tr>
+  </table>
+</section>
+
+<!-- 4 -->
+<section id="receive">
+  <h2><span class="no">4</span>입고</h2>
+  <ol>
+    <li><span class="menu">입고</span>에서 <b>제품</b>을 고릅니다.
+      <ul>
+        <li>제품명 · 회사 · Cat#로 검색 (한글 <b>초성</b>도 됩니다: <code>ㅁㅅㅌ</code> → 마스터믹스)</li>
+        <li>또는 <b>제조사 바코드</b> 칸에 스캐너로 찍거나 <span class="btn">스캔</span>(카메라). 제품 · Lot · 유효기간이 자동으로 채워집니다.</li>
+        <li>목록에 없으면 <span class="btn">새 제품</span>으로 그 자리에서 등록합니다. Cat#가 없으면 <b>Cat# 없음</b>을 체크하세요.</li>
+      </ul></li>
+    <li>Lot · 유효기간 · <b>보관위치</b> · <b>수량</b> · 관리상태 · 입고일 · 비고를 넣고 <span class="btn p">입고</span>.</li>
+  </ol>
+  <ul>
+    <li><b>같은 제품 · Lot · 유효기간 · 상태</b>로 다시 입고하면 기존 재고에 합쳐집니다.</li>
+    <li>오른쪽 <b>최근 입고</b>의 <span class="btn">다시 입고</span>를 누르면 제품과 위치가 미리 채워집니다.</li>
+    <li>처음 보는 바코드를 찍으면 <b>기존 제품에 연결</b>하거나 <b>새 제품으로 등록</b>할 수 있습니다. 한 번 연결하면 다음부터는 스캔만으로 선택됩니다.</li>
+  </ul>
+  <div class="box warn"><b>수량 확인</b> 수량이 10만 이상이면 "맞습니까?"를 한 번 더 묻습니다. 수량 칸에 바코드가 잘못 찍힌 경우를 걸러내기 위한 것입니다.</div>
+</section>
+
+<!-- 5 -->
+<section id="issue">
+  <h2><span class="no">5</span>출고 · 이동 · 소분</h2>
+  <p><span class="menu">재고 현황</span>에서 해당 재고 줄의 <span class="btn">출고</span> 버튼이나 옆의 <b>작업 메뉴</b>를 씁니다.</p>
+  <table>
+    <tr><th>작업</th><th>설명</th></tr>
+    <tr><td>출고(사용)</td><td>사용한 수량을 뺍니다. <b>용도/프로젝트</b>를 적어 두면 나중에 용도별 사용량을 볼 수 있습니다. 더 빨리 만료되는 같은 제품이 있으면 알려 줍니다.</td></tr>
+    <tr><td>FEFO 출고</td><td>제품과 수량만 정하면 유효기간이 빠른 재고부터 자동으로 나눠 뺍니다. (재고 현황 위쪽, 대시보드, 제품 상세에 버튼)</td></tr>
+    <tr><td>스캔 출고</td><td>제조사 바코드를 찍으면 해당 재고의 출고 창이 바로 열립니다. Lot까지 맞는 재고가 여러 곳이면 FEFO 출고 창이 열립니다.</td></tr>
+    <tr><td>위치 이동</td><td>다른 위치로 옮깁니다. 재고 줄을 왼쪽 <b>위치 목록으로 끌어다 놓아도</b> 됩니다(PC).</td></tr>
+    <tr><td>소분</td><td>예: 1병 → 50 tube. 하위 Lot이 만들어지고 Lot 번호 · 유효기간이 이어집니다.</td></tr>
+    <tr><td>관리상태 변경</td><td>예: 미개봉 5개 중 1개를 개봉으로. 상태가 다른 재고로 나뉩니다.</td></tr>
+    <tr><td>실사 조정</td><td>실제 수량으로 맞춥니다(사유 기록). 여러 개를 한꺼번에 맞출 때는 <a href="#count">실사</a>를 쓰세요.</td></tr>
+    <tr><td>폐기</td><td>버린 수량을 뺍니다. 기록에 <b>폐기</b>로 남습니다.</td></tr>
+    <tr><td>Lot 추적 · 다시 입고 · Lot 정보 수정</td><td>이 Lot의 전체 흐름 보기, 같은 제품 다시 입고, Lot 번호 · 유효기간 · 비고 수정</td></tr>
+  </table>
+  <div class="box tip"><b>재고보다 많이</b> 출고 · 이동하려고 하면 거부됩니다. 재고는 음수가 되지 않습니다.</div>
+</section>
+
+<!-- 6 -->
+<section id="stock">
+  <h2><span class="no">6</span>재고 현황 · 제품</h2>
+  <h3>재고 현황</h3>
+  <ul>
+    <li>왼쪽 <b>위치 목록</b>을 누르면 그 위치(하위 포함)만 봅니다.</li>
+    <li><b>Lot별 / 제품별</b> 보기 전환. 제품별에서는 <span class="btn">Lot 보기</span>로 펼칩니다.</li>
+    <li>검색(제품명 · 회사 · Cat# · Lot · 분류), 분류 · 상태 필터, <b>유효기간 임박/만료</b>만 보기.</li>
+  </ul>
+  <h3>제품</h3>
+  <ul>
+    <li>목록의 <b>사용 가능</b> 숫자가 최소재고 이하이면 <span class="badge b-red">부족</span>. <b>부족만</b>, <b>미사용 포함</b> 필터가 있습니다.</li>
+    <li>제품을 누르면 상세: 위치별 재고, 최근 기록, 변경 이력, <span class="btn">다시 입고</span> <span class="btn">주문 요청</span> <span class="btn">FEFO 출고</span> <span class="btn">제품 정보 수정</span>.</li>
+    <li><span class="btn">새 제품</span>, <span class="btn">바코드로 등록</span>(한 개), <span class="btn">연속 스캔 등록</span>(박스 여러 개를 차례로 찍어 한꺼번에 등록).</li>
+    <li><b>최소재고</b>를 넣어 두면 사용 가능 재고가 그 이하일 때 경고합니다. 0이면 경고하지 않습니다.</li>
+  </ul>
+</section>
+
+<!-- 7 -->
+<section id="alerts">
+  <h2><span class="no">7</span>경고함</h2>
+  <table>
+    <tr><th><span class="badge b-red">유효기간 만료</span></th><td>재고가 남아 있는데 유효기간이 지난 Lot</td></tr>
+    <tr><th><span class="badge b-orange">유효기간 임박</span></th><td>기준일(기본 30일) 이내에 만료되는 Lot</td></tr>
+    <tr><th><span class="badge b-red">재고 부족</span></th><td>사용 가능 재고가 최소재고 이하인 제품. <span class="btn">주문 요청</span>으로 바로 주문할 수 있습니다.</td></tr>
+  </table>
+  <div class="box warn"><b>확인 ≠ 해결</b> <span class="btn">확인</span>은 "봤다"는 표시일 뿐입니다. 경고는 원인이 없어져야(만료 재고 폐기 · 상태 변경, 재입고 등) 사라지고,
+    그 전까지는 <b>확인 후 미해결</b>로 남아 대시보드에 주황색으로 표시됩니다. 누가 언제 확인했는지, 메모가 함께 남습니다.</div>
+  <p>재고 부족은 재입고 등으로 해소되면 확인 기록이 지워지고, 다음에 다시 부족해지면 새 경고로 뜹니다.</p>
+</section>
+
+<!-- 8 -->
+<section id="orders">
+  <h2><span class="no">8</span>주문</h2>
+  <div class="flow"><span>주문 요청</span><i>→</i><span>발주</span><i>→</i><span>주문 중</span><i>→</i><span>입고 (나눠서 가능)</span><i>→</i><span>입고완료</span></div>
+  <ol>
+    <li><b>주문 요청</b>(누구나): 등록된 제품을 고르거나, 목록에 없으면 <b>새 품목</b>으로 요청합니다(Cat#가 없으면 <b>Cat# 없음</b> 체크). 최소재고가 있으면 수량이 제안됩니다.</li>
+    <li><b>발주</b>(누구나): <span class="menu">요청 대기</span> 탭에서 여러 건을 체크하고 <span class="btn p">선택 발주</span>. 수량 · 단가 · 구매처 · 주문번호를 확인합니다.</li>
+    <li><b>입고</b>: <span class="menu">주문 중</span> 탭에서 <span class="btn">입고</span>. 나눠서 입고할 수 있고, 새 품목은 입고할 때 제품으로 자동 등록됩니다.</li>
+  </ol>
+  <ul>
+    <li><b>마감</b>: 일부만 들어오고 나머지가 안 올 때(사유 필수). <b>취소</b>: 입고 전에만.</li>
+    <li>요청자는 발주 전 자기 요청을 <b>수정</b>할 수 있습니다. 다른 사람의 요청을 취소할 때는 사유가 필요합니다.</li>
+    <li>주문 수량보다 많이 입고하면 한 번 더 확인합니다.</li>
+    <li>모든 단계가 주문의 <b>진행 이력</b>에 남습니다. 주문을 누르면 볼 수 있습니다.</li>
+  </ul>
+  <div class="box warn"><b>단위가 다르면 입고 불가</b> 주문 단위(예: box)와 제품 단위(예: ea)가 다르면 입고가 막힙니다. 관리자가 주문 <span class="btn">정정</span>에서 단위와 수량을 제품 단위로 고친 뒤 입고하세요.</div>
+</section>
+
+<!-- 9 -->
+<section id="count">
+  <h2><span class="no">9</span>실사</h2>
+  <ol>
+    <li><span class="menu">실사</span>에서 위치를 고르고 <span class="btn p">실사 시작</span>. 그 위치(하위 포함)의 장부 재고가 목록으로 나옵니다.</li>
+    <li>실물을 보며 맞으면 <span class="btn">맞음</span>, 다르면 <b>실제 수량</b>을 입력하고 <b>차이 사유</b>를 고릅니다. 바코드 <span class="btn">스캔</span>으로 항목을 찾을 수 있습니다.</li>
+    <li>장부에 없는 물건을 발견하면 <span class="btn">목록에 없는 물품</span>으로 추가합니다(반영 시 입고로 기록).</li>
+    <li><span class="btn p">완료하고 반영</span> → 내역 확인 → <span class="btn p">반영</span>.</li>
+  </ol>
+  <table>
+    <tr><th>차이 사유</th><th>반영 방식</th></tr>
+    <tr><td>미기록 사용 (줄어든 경우)</td><td>출고로 기록 (용도: 실사 확인)</td></tr>
+    <tr><td>파손/분실, 셈 착오·기록 오류, 기타</td><td>실사 조정</td></tr>
+  </table>
+  <ul>
+    <li>진행 상황은 <b>이 브라우저에 자동 저장</b>됩니다. <span class="btn">나가기</span> 후 <span class="btn">이어서 하기</span>로 계속할 수 있습니다(같은 기기 · 같은 브라우저).</li>
+    <li>확인하지 않은 항목은 바꾸지 않습니다.</li>
+    <li>반영은 <b>셀 때 본 차이만큼</b>만 적용됩니다. 실사를 시작한 뒤 <b>입출고가 있었던 항목은 반영하지 않고</b>, 장부 수량을 새로 불러와 <b>"다시 세기"</b>로 표시합니다. 그 항목만 다시 세고 반영하면 됩니다.</li>
+    <li>실사 중인 위치에서 다른 사람이 입출고하려고 하면 "<b>실사 진행 중</b>" 확인 창이 뜹니다(막지는 않음). 4시간 동안 실사 화면을 열지 않으면 안내가 사라집니다.</li>
+    <li>실사 기록은 <span class="btn">엑셀</span>로 받을 수 있고, 위치마다 마지막 실사일이 표시됩니다.</li>
+  </ul>
+</section>
+
+<!-- 10 -->
+<section id="history">
+  <h2><span class="no">10</span>기록 · Lot 추적</h2>
+  <ul>
+    <li><b>입출고 기록</b>: 기간 · 유형 · 검색어로 찾고 <span class="btn">엑셀 내보내기</span>. 기간은 기본 최근 30일입니다.</li>
+    <li><b>변경 이력</b>: 제품 · Lot · 보관위치 · 분류 · 사용자 · 설정의 등록과 수정 내용이 <b>"이전 → 이후"</b>로 남습니다.</li>
+    <li><b>Lot 추적</b>: Lot을 고르면 입고 → 소분(하위 Lot) → 상태 분리 → 이동 · 출고(용도) → 정보 수정까지 한 흐름으로 보여 줍니다. 다 쓴 Lot도 검색됩니다.</li>
+  </ul>
+</section>
+
+<!-- 11 -->
+<section id="excel">
+  <h2><span class="no">11</span>엑셀</h2>
+  <h3>일괄등록 (처음 자료 입력 등)</h3>
+  <ol>
+    <li><span class="btn">양식 다운로드</span>. 보관위치 · 분류 드롭다운과 작성 예시가 들어 있습니다.</li>
+    <li>필수: <b>분류, 제품명, 회사, Cat#, 단위, 수량</b>. 수량이 0이면 제품만 등록합니다.</li>
+    <li>보관위치는 <code>냉동고 -20℃ &gt; 1칸</code>처럼 <code>&gt;</code>로 구분합니다. 없는 위치는 자동으로 만들어집니다(숨긴 위치는 불가).</li>
+    <li>파일을 올리면 미리보기에서 오류 줄이 표시됩니다. <b>오류 줄만 빼고</b> 나머지를 등록할 수 있고, 빠진 줄 번호를 알려 줍니다.</li>
+  </ol>
+  <p>같은 회사 + Cat# 제품이 이미 있으면 기존 제품에 입고만 추가합니다.</p>
+  <h3>내보내기</h3>
+  <table>
+    <tr><th>현재 재고</th><td>요약 · 위치순 상세(실사 점검표로 인쇄 가능) · 제품별 합계</td></tr>
+    <tr><th>제품 목록</th><td>사용 가능 · 총 재고 · 입고 예정 · 최소재고 · 부족 표시</td></tr>
+    <tr><th>전체 자료</th><td>모든 기간의 제품 · 재고 · 기록 · 주문 · 실사 · 변경 이력 · 분류 (보관 · 열람용)</td></tr>
+  </table>
+  <p>입출고 기록, 주문 목록, 경고, 실사 기록은 각 메뉴에서도 엑셀로 받을 수 있습니다.</p>
+  <div class="box tip"><b>백업은 따로</b> 데이터베이스는 매일 새벽 자동으로 암호화 백업됩니다. 엑셀 "전체 자료"는 사람이 보기 위한 자료이고, DB 복원에는 쓰지 않습니다.</div>
+</section>
+
+<!-- 12 -->
+<section id="barcode">
+  <h2><span class="no">12</span>바코드 스캔</h2>
+  <ul>
+    <li><b>USB 스캐너</b>: 바코드 칸에 커서를 두고 찍습니다.</li>
+    <li><b>카메라</b>: <span class="btn">스캔</span>을 누르고 라벨의 바코드를 네모 안에 맞춥니다. 작은 2D 코드(DataMatrix)는 10~15cm 거리에서 잘 읽힙니다.</li>
+    <li>제조사의 <b>GS1 바코드</b>에서 제품(GTIN) · Lot · 유효기간을 읽습니다. 일반 상품 바코드(EAN)는 제품만 읽습니다.</li>
+    <li>숫자로만 된 Lot 바코드도 스캔 출고에서 Lot으로 찾습니다.</li>
+  </ul>
+  <div class="box tip"><b>카메라가 안 열리면</b> 브라우저의 카메라 권한을 허용했는지 확인하세요. 주소가 https로 시작해야 카메라를 쓸 수 있습니다.</div>
+</section>
+
+<!-- 13 -->
+<section id="admin">
+  <h2><span class="no">13</span>관리자 기능 <span class="badge b-purple">관리자</span></h2>
+  <h3>사용자</h3>
+  <ul>
+    <li>가입 신청을 <b>승인</b>(사용으로 변경)하고, 권한(관리자/일반)을 정합니다.</li>
+    <li>퇴사자 등은 삭제 대신 <b>사용 해제</b>합니다(기록 보존).</li>
+    <li><span class="btn">임시 비밀번호</span>: 비밀번호를 잊은 사용자에게 발급합니다. 한 번만 표시되니 <span class="btn">복사</span>해서 전달하세요. 발급하면 그 사용자의 기존 로그인은 모두 끊기고, 로그인 후 새 비밀번호를 정해야 합니다.</li>
+    <li>자기 자신의 관리자 권한은 해제할 수 없습니다. 활성 관리자는 최소 1명 있어야 합니다.</li>
+  </ul>
+  <h3>보관위치</h3>
+  <ul>
+    <li><span class="btn">+ 최상위 위치 추가</span>, <span class="btn">+ 하위</span>로 계층을 만들고, <span class="btn">↑</span><span class="btn">↓</span>로 순서를 바꿉니다.</li>
+    <li><b>삭제</b>: 한 번도 쓰이지 않은 위치는 완전히 삭제됩니다. 기록이 있는 위치는 <b>숨김</b> 처리됩니다(같은 이름은 숨긴 위치를 되살려 쓰세요).</li>
+    <li>재고가 남은 위치는 숨기거나 삭제할 수 없습니다. 먼저 이동하세요.</li>
+  </ul>
+  <h3>분류</h3>
+  <ul>
+    <li>대분류와 세부분류를 추가 · 이름 변경 · 삭제합니다. 이름을 바꾸면 기존 제품에도 자동 반영됩니다.</li>
+    <li>사용 중인 분류는 삭제 대신 숨김 처리됩니다.</li>
+  </ul>
+  <h3>설정</h3>
+  <ul>
+    <li><b>유효기간 임박 경고 기준(일)</b>: 기본 30일.</li>
+    <li><span class="btn">장부 대조 실행</span>: 모든 기록을 처음부터 다시 합산해 현재 재고와 맞는지 검사합니다. 정상이면 항상 "일치"입니다.</li>
+  </ul>
+  <h3>주문 정정 · 삭제</h3>
+  <p>주문의 <span class="btn">정정</span>에서 수량 · 단위 · 요청자 · 발주자 · 구매처 · 단가 · 도착 예정일을 고칩니다(사유 필수, 진행 이력에 기록). 입고 기록이 없는 주문은 삭제할 수 있습니다.</p>
+</section>
+
+<!-- 14 -->
+<section id="safety">
+  <h2><span class="no">14</span>실수 방지 장치</h2>
+  <ul>
+    <li>저장 중에는 창이 닫히지 않습니다. 저장이 끝나면 저절로 닫힙니다.</li>
+    <li>버튼을 연달아 눌러도 같은 창은 한 번만 열립니다.</li>
+    <li>다른 메뉴로 가거나 뒤로 가기를 누르면 열려 있던 창은 닫힙니다.</li>
+    <li>같은 실사는 두 번 보내도 한 번만 반영됩니다.</li>
+    <li>큰 수량(10만 이상), 주문 수량을 넘는 입고는 확인을 받고, 10억을 넘는 수량은 거부합니다.</li>
+    <li>모든 기록과 변경 이력은 수정 · 삭제할 수 없습니다. 잘못 입력했으면 반대 작업(예: 실사 조정)으로 바로잡습니다.</li>
+  </ul>
+  <div class="box ok"><b>원칙</b> 이 시스템은 웬만한 것은 <b>막기보다 경고</b>합니다. 경고가 뜨면 내용을 읽고 맞는지 확인한 뒤 진행하세요.</div>
+</section>
+
+<!-- 15 -->
+<section id="faq">
+  <h2><span class="no">15</span>자주 묻는 질문</h2>
+  <dl class="faq">
+    <dt>가입했는데 아무것도 안 보입니다.</dt>
+    <dd>승인 대기 상태입니다. 관리자에게 승인을 요청하세요.</dd>
+    <dt>재고가 있는데 "부족"으로 나옵니다.</dt>
+    <dd>부족은 <b>사용 가능</b> 재고 기준입니다. 만료 · 보류 · 폐기대기 재고는 빠집니다. 제품 목록의 "(총 n)"이 실제 보관량입니다.</dd>
+    <dt>경고를 확인했는데 계속 남아 있습니다.</dt>
+    <dd>확인은 해결이 아닙니다. 만료 재고는 폐기하거나 상태를 바꾸고, 부족은 재입고되면 사라집니다.</dd>
+    <dt>잘못 출고했습니다.</dt>
+    <dd>기록은 지울 수 없습니다. 재고 현황에서 해당 재고를 <b>실사 조정</b>으로 실제 수량에 맞추고 사유를 적으세요.</dd>
+    <dt>같은 제품이 재고 현황에 여러 줄로 나옵니다.</dt>
+    <dd>Lot · 유효기간 · 관리상태 · 위치가 다르면 따로 관리됩니다. <b>제품별</b> 보기로 바꾸면 한 줄로 묶여 보입니다.</dd>
+    <dt>주문 입고가 "단위가 다릅니다"로 막힙니다.</dt>
+    <dd>관리자가 주문 <b>정정</b>에서 단위와 수량을 제품 단위 기준으로 고치면 입고할 수 있습니다.</dd>
+    <dt>실사 중에 다른 기기로 옮겨서 계속할 수 있나요?</dt>
+    <dd>아니요. 진행 중인 실사는 시작한 기기의 브라우저에만 저장됩니다.</dd>
+    <dt>화면이 이상하거나 최신 기능이 안 보입니다.</dt>
+    <dd>새로고침(PC: <kbd>Ctrl</kbd>+<kbd>F5</kbd>)을 해 보세요.</dd>
+  </dl>
+</section>
+</main>
+</div>
+<footer>© 2026 UGENECELL Inc. · 바디텍메드 계열사 · 재고관리 시스템 사용 방법</footer>
+</body>
+</html>
