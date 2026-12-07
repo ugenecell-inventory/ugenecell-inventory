@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>관리자 매뉴얼 · UGENECELL 재고관리 시스템</title>
+<style>
+  :root {
+    --brand: #147FB3; --brand-2: #01ACEE; --brand-soft: #E8F4FA;
+    --ink: #16212C; --muted: #5F6B77; --line: #E2E8EE; --bg: #F6F8FA; --card: #fff;
+    --green: #1F9D55; --green-soft: #E7F6EE; --orange: #C9700B; --orange-soft: #FDF2E4;
+    --red: #D0342C; --red-soft: #FCEBEA; --purple: #7A4CC2; --purple-soft: #F1ECFA;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.7; font-size: 15px;
+    font-family: "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; word-break: keep-all; }
+  .wrap { display: grid; grid-template-columns: 240px minmax(0, 1fr); max-width: 1180px; margin: 0 auto; gap: 28px; padding: 28px 24px 60px; }
+  header.top { background: linear-gradient(120deg, #0E5F87, var(--brand) 55%, var(--brand-2)); color: #fff; }
+  header.top .in { max-width: 1180px; margin: 0 auto; padding: 34px 24px 30px; }
+  header.top h1 { margin: 0 0 6px; font-size: 28px; letter-spacing: -0.02em; }
+  header.top p { margin: 0; opacity: .9; }
+  header.top .meta { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+  header.top .meta span { background: rgba(255,255,255,.16); border-radius: 999px; padding: 3px 12px; font-size: 13px; }
+  nav.toc { position: sticky; top: 20px; align-self: start; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 14px; font-size: 14px; }
+  nav.toc b { display: block; margin: 0 6px 6px; font-size: 13px; color: var(--muted); }
+  nav.toc a { display: block; padding: 5px 8px; border-radius: 8px; color: var(--ink); text-decoration: none; }
+  nav.toc a:hover { background: var(--brand-soft); color: var(--brand); }
+  table.quick td:last-child { white-space: nowrap; width: 1%; }
+  a.go { display: flex; align-items: center; gap: 7px; padding: 3px 8px 3px 4px; margin: 1px 0; border-radius: 8px; color: var(--ink); text-decoration: none; font-size: 13.5px; }
+  a.go:hover { background: var(--brand-soft); color: var(--brand); }
+  a.go .n { min-width: 22px; text-align: center; background: var(--brand-soft); color: var(--brand); border-radius: 6px; font-size: 12px; font-weight: 700; padding: 1px 5px; }
+  nav.toc .sub { padding-left: 20px; font-size: 13px; color: var(--muted); }
+  main section { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 26px 30px; margin-bottom: 20px; scroll-margin-top: 16px; }
+  h2 { margin: 0 0 14px; font-size: 21px; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
+  h2 .no { background: var(--brand); color: #fff; border-radius: 8px; font-size: 13px; padding: 2px 9px; }
+  h3 { margin: 22px 0 8px; font-size: 16.5px; }
+  p { margin: 8px 0; }
+  ul, ol { margin: 8px 0; padding-left: 22px; }
+  li { margin: 3px 0; }
+  code, kbd { background: #EEF2F5; border-radius: 5px; padding: 1px 6px; font-size: 13.5px; }
+  .btn { display: inline-block; border: 1px solid #C9D3DC; background: #fff; border-radius: 7px; padding: 0 8px; font-size: 13px; font-weight: 600; line-height: 1.75; white-space: nowrap; }
+  .btn.p { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .menu { display: inline-block; background: var(--brand-soft); color: var(--brand); border-radius: 6px; padding: 0 7px; font-weight: 700; font-size: 13.5px; white-space: nowrap; }
+  .badge { display: inline-block; border-radius: 999px; padding: 0 9px; font-size: 12.5px; font-weight: 700; line-height: 1.8; white-space: nowrap; }
+  .b-gray { background: #EEF1F4; color: #4C5866; } .b-blue { background: var(--brand-soft); color: var(--brand); }
+  .b-green { background: var(--green-soft); color: var(--green); } .b-orange { background: var(--orange-soft); color: var(--orange); }
+  .b-red { background: var(--red-soft); color: var(--red); } .b-purple { background: var(--purple-soft); color: var(--purple); }
+  .box { border-radius: 12px; padding: 12px 16px; margin: 12px 0; border: 1px solid; }
+  .box.tip { background: var(--brand-soft); border-color: #C6E2F1; }
+  .box.warn { background: var(--orange-soft); border-color: #F3D9B5; }
+  .box.ok { background: var(--green-soft); border-color: #C2E8D2; }
+  .box b:first-child { margin-right: 4px; }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; }
+  .flow span { background: #fff; border: 1.5px solid var(--brand); color: var(--brand); border-radius: 10px; padding: 4px 12px; font-weight: 700; font-size: 14px; }
+  .flow i { color: var(--muted); font-style: normal; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 14px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #F3F6F8; font-weight: 700; white-space: nowrap; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 12px 0; }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .card h4 { margin: 0 0 4px; font-size: 15px; }
+  .card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+  .faq dt { font-weight: 700; margin-top: 14px; }
+  .faq dd { margin: 4px 0 0; color: #33404D; }
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 10px 0 30px; }
+  @media (max-width: 860px) {
+    .wrap { grid-template-columns: 1fr; padding: 16px 12px 40px; }
+    nav.toc { position: static; }
+    main section { padding: 20px 18px; }
+    th { white-space: normal; }
+  }
+  @media print {
+    body { background: #fff; font-size: 12.5px; }
+    nav.toc { display: none; }
+    .wrap { display: block; padding: 0; }
+    header.top { color: #000; background: none; border-bottom: 2px solid var(--brand); }
+    header.top .meta span { background: #EEF2F5; }
+    main section { border: none; padding: 10px 0; break-inside: auto; }
+    h2 { break-after: avoid; }
+    .box, table, .card { break-inside: avoid; }
+  }
+
+  /* 모식도 · 단계 · 겹겹의 문 (관리자 매뉴얼, 구조 안내) */
+  .diagram { overflow-x: auto; margin: 12px 0; border: 1px solid var(--line); border-radius: 12px; background: #FBFCFD; padding: 10px; }
+  .diagram svg { display: block; width: 100%; min-width: 720px; height: auto; }
+  .diagram svg text { font-family: inherit; }
+  .t-h { font-size: 16px; font-weight: 700; fill: #16212C; }
+  .t-s { font-size: 13.5px; font-weight: 600; fill: #33404D; }
+  .t-n { font-size: 12.5px; fill: #5F6B77; }
+  .t-a { font-size: 12.5px; font-weight: 700; fill: #147FB3; }
+  .t-g { font-size: 12px; fill: #6B7785; }
+  .steps { display: grid; gap: 8px; margin: 12px 0; }
+  .steps > div { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  .steps b { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--brand); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
+  .layers { margin: 14px 0; }
+  .layer { border: 1.6px solid; border-radius: 14px; padding: 10px 14px 14px; }
+  .layer > .lab { display: block; font-weight: 700; font-size: 13.5px; margin-bottom: 8px; }
+  .l1 { border-color: #B8C2CC; background: #F6F8FA; } .l1 > .lab { color: #5F6B77; }
+  .l2 { border-color: #E8B27A; background: #FDF2E4; } .l2 > .lab { color: #9A5607; }
+  .l3 { border-color: #9CCDE6; background: #E8F4FA; } .l3 > .lab { color: #0E5F87; }
+  .l4 { border-color: #C3B0E8; background: #F1ECFA; } .l4 > .lab { color: #5B38A0; }
+  .l5 { border-color: #9AD6B4; background: #E7F6EE; } .l5 > .lab { color: #16733F; }
+  .inner2 { display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px; align-items: stretch; }
+  .inner2 .layer small { color: #33404D; font-size: 13px; }
+  @media (max-width: 700px) { .inner2 { grid-template-columns: 1fr; } }
+  .core { background: #fff; border: 2px solid var(--green); border-radius: 12px; padding: 14px; text-align: center; font-weight: 700; }
+  .core small { font-weight: 400; color: var(--muted); }
+  footer a, .box a, td a, p a, li a { color: var(--brand); }
+  @media print { .diagram { border: none; padding: 0; } .diagram svg { min-width: 0; } .layer { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <h1>관리자 매뉴얼</h1>
+  <p>유진셀(UGENECELL) 재고관리 시스템 · 사이트 관리자가 하는 일을 순서대로 정리했습니다 · <a href="./" style="color:#fff">사이트로 가기 →</a></p>
+  <div class="meta"><span>대상: 사이트 관리자 (개발 지식 불필요)</span><span>일반 사용법은 <a href="guide.html" style="color:#fff">사용 방법</a></span><span>구조 · 보안은 <a href="overview.html" style="color:#fff">구조 안내</a></span><span>2026-12 기준</span></div>
+</div></header>
+
+<div class="wrap">
+<nav class="toc">
+  <b>목차</b>
+  <a href="#role">1. 관리자가 하는 일</a>
+  <a href="#routine">2. 정기 점검표</a>
+  <a href="#users">3. 사용자 관리</a>
+  <a href="#locations">4. 보관위치</a>
+  <a href="#categories">5. 분류</a>
+  <a href="#first">6. 처음 자료 올리기</a>
+  <a href="#merge">7. 제품 정리 (합치기)</a>
+  <a href="#accuracy">8. 재고 정확도 관리</a>
+  <a href="#orders">9. 주문 정정 · 삭제</a>
+  <a href="#system">10. 새 버전과 DB 갱신</a>
+  <a href="#backup">11. 백업과 복구</a>
+  <a href="#reset">12. 재고 자료 초기화</a>
+  <a href="#keys">13. 계정과 열쇠 관리</a>
+  <a href="#trouble">14. 문제가 생겼을 때</a>
+  <a href="#dont">15. 하면 안 되는 것</a>
+</nav>
+
+<main>
+<section id="role">
+  <h2><span class="no">1</span>관리자가 하는 일</h2>
+  <p>이 시스템의 <b>관리자</b>는 사이트를 돌보는 사람입니다. 주문을 승인하는 사람이 아닙니다. 입고 · 출고 · 주문 · 실사는 누구나 하고, 관리자는 아래 일을 맡습니다.</p>
+  <div class="grid">
+    <div class="card"><h4>사람</h4><p>가입 승인, 퇴사자 사용 해제, 비밀번호를 잊은 사람에게 임시 비밀번호 발급</p></div>
+    <div class="card"><h4>틀</h4><p>보관위치와 분류를 만들고 정리. 모든 사람이 이 틀 위에서 입력합니다</p></div>
+    <div class="card"><h4>정리</h4><p>중복 제품 합치기, 잘못 입력된 주문 정정, 실사로 수량 맞추기</p></div>
+    <div class="card"><h4>유지</h4><p>새 버전이 올라오면 DB 갱신, 백업이 잘 되는지 확인</p></div>
+  </div>
+  <div class="box tip"><b>관리 메뉴</b> 왼쪽 메뉴의 <span class="menu">관리</span>는 관리자에게만 보입니다. 탭은 <b>사용자 · 보관위치 · 분류 · 제품 정리 · 설정 · 시스템</b> 여섯 개입니다.</div>
+  <div class="box warn"><b>관리자는 두 명 이상</b> 관리자가 한 명뿐이면 그 사람이 자리를 비웠을 때 가입 승인과 비밀번호 발급을 할 수 없습니다. 최소 두 명을 관리자로 두세요.</div>
+</section>
+
+<section id="routine">
+  <h2><span class="no">2</span>정기 점검표</h2>
+  <table>
+    <tr><th>언제</th><th>할 일</th><th>어디서</th></tr>
+    <tr><td>수시</td><td>가입 신청 승인 (아는 사람인지 확인하고)</td><td><span class="menu">관리 › 사용자</span></td></tr>
+    <tr><td>수시</td><td>화면 위에 <b>DB 갱신이 필요합니다</b>가 뜨면 갱신</td><td><span class="menu">관리 › 시스템</span></td></tr>
+    <tr><td>매주</td><td>대시보드의 <b>정리 필요</b>(Cat# 없는 제품, Lot 없는 재고, 중복 의심) 확인</td><td><span class="menu">대시보드</span></td></tr>
+    <tr><td>매주</td><td>경고함의 만료 · 임박 · 부족이 방치되지 않는지 확인</td><td><span class="menu">경고함</span></td></tr>
+    <tr><td>매월</td><td>백업이 매일 성공했는지 확인 (초록색 체크)</td><td>GitHub 비공개 저장소의 Actions</td></tr>
+    <tr><td>매월</td><td><span class="btn">장부 대조 실행</span> — 결과가 "일치"인지 확인</td><td><span class="menu">관리 › 설정</span></td></tr>
+    <tr><td>분기</td><td>위치를 나눠 실사 (냉동고 하나, 서랍장 몇 개씩)</td><td><span class="menu">실사</span></td></tr>
+    <tr><td>분기</td><td>퇴사자 계정 사용 해제, 모르는 승인 대기 계정 정리</td><td><span class="menu">관리 › 사용자</span></td></tr>
+    <tr><td>사람이 바뀔 때</td><td>관리자 추가 지정, 회사 계정의 로그인 수단 인계</td><td><a href="#keys">13장</a></td></tr>
+  </table>
+</section>
+
+<section id="users">
+  <h2><span class="no">3</span>사용자 관리</h2>
+  <h3>가입 승인</h3>
+  <ol>
+    <li>새 사용자가 로그인 화면의 <b>가입 신청</b>에서 이름, 아이디, 비밀번호를 넣고 신청합니다.</li>
+    <li>관리자가 <span class="menu">관리 › 사용자</span>를 엽니다. 제목 옆에 <span class="badge b-orange">승인 대기 N</span>이 보입니다.</li>
+    <li>그 사람의 줄에서 <b>사용</b>에 체크하고 <span class="btn p">저장</span>을 누릅니다.</li>
+    <li>신청한 사람이 화면을 새로고침하면 바로 쓸 수 있습니다.</li>
+  </ol>
+  <div class="box warn"><b>모르는 신청은 승인하지 마세요</b> 사이트 주소를 아는 사람은 누구나 가입 신청을 할 수 있습니다. 승인 전에는 아무 자료도 볼 수 없으니 그대로 두면 됩니다. 이름과 아이디로 본인인지 확인한 뒤 승인하세요.</div>
+  <h3>권한</h3>
+  <table>
+    <tr><th>권한</th><th>할 수 있는 일</th></tr>
+    <tr><td>일반</td><td>입고 · 출고 · 이동 · 소분 · 주문 · 실사 · 엑셀 · 기록 보기 — 관리 메뉴를 뺀 전부</td></tr>
+    <tr><td>관리자</td><td>위의 전부 + 관리 메뉴, 주문 정정 · 삭제, 제품 합치기, 제품 사용 여부 변경</td></tr>
+  </table>
+  <p>권한 칸에서 고른 뒤 <span class="btn p">저장</span>. 자기 자신의 관리자 권한은 해제할 수 없고, 사용 중인 관리자는 항상 한 명 이상 남아야 합니다.</p>
+  <h3>퇴사 · 이동한 사람</h3>
+  <ol>
+    <li>그 사람 줄의 <b>사용</b> 체크를 해제하고 <span class="btn p">저장</span>.</li>
+    <li>그 순간부터 로그인해도 아무것도 할 수 없습니다. 그 사람이 남긴 기록은 이름과 함께 그대로 남습니다.</li>
+  </ol>
+  <p>계정을 지우는 기능은 없습니다. 기록에 누가 했는지 남아야 하기 때문입니다.</p>
+  <h3>비밀번호를 잊은 사람</h3>
+  <ol>
+    <li>그 사람 줄의 <span class="btn">임시 비밀번호</span>를 누르고 확인합니다.</li>
+    <li>임시 비밀번호가 <b>한 번만</b> 화면에 나옵니다. <span class="btn">복사</span>해서 본인에게 직접 전달합니다.</li>
+    <li>그 사람은 임시 비밀번호로 로그인한 뒤 바로 새 비밀번호를 정해야 합니다.</li>
+  </ol>
+  <ul>
+    <li>발급하면 그 사람의 모든 기기에서 로그인이 풀립니다.</li>
+    <li>창을 닫으면 다시 볼 수 없습니다. 놓쳤으면 새로 발급하세요.</li>
+    <li>메신저로 보냈다면 상대가 바꾼 뒤 메시지를 지우게 하세요.</li>
+    <li>관리자 본인의 비밀번호는 왼쪽 아래 내 이름 → <b>비밀번호 변경</b>에서 바꿉니다.</li>
+  </ul>
+  <div class="box tip"><b>아이디는 외부에 알리지 마세요</b> 비밀번호를 짧게(숫자 4자리) 쓸 수 있게 해 두었기 때문에, 아이디가 외부에 알려지지 않는 것이 중요합니다. 관리자 계정은 긴 비밀번호를 쓰기를 권합니다.</div>
+</section>
+
+<section id="locations">
+  <h2><span class="no">4</span>보관위치</h2>
+  <p>보관위치는 모든 입고 · 이동 · 실사의 기준입니다. 처음에 잘 잡아 두면 이후가 편합니다.</p>
+  <h3>구조 잡는 법</h3>
+  <div class="flow"><span>공간 (실험실 A)</span><i>›</i><span>장비 · 가구 (냉동고 2, 서랍장 7)</span><i>›</i><span>칸 (1칸, 2칸)</span><i>›</i><span>상자 (스토리지박스 3)</span></div>
+  <ul>
+    <li>실제로 물건을 찾으러 갈 때의 순서대로 만듭니다.</li>
+    <li>이름에는 번호를 붙입니다(서랍장 1, 서랍장 2 …). 같은 상위 위치 아래에서는 같은 이름을 쓸 수 없습니다.</li>
+    <li>너무 깊게 나누지 않습니다. 찾는 데 필요한 만큼만.</li>
+  </ul>
+  <h3>추가 · 수정</h3>
+  <ol>
+    <li><span class="menu">관리 › 보관위치</span>에서 <span class="btn p">+ 최상위 위치 추가</span> 또는 줄의 <span class="btn">+ 하위</span>.</li>
+    <li>이름을 입력하면 <b>종류</b>가 이름을 보고 미리 선택됩니다. 맞지 않으면 고릅니다.</li>
+    <li><span class="btn p">저장</span>. 고칠 때는 줄의 <span class="btn">수정</span>.</li>
+  </ol>
+  <h3>종류와 아이콘</h3>
+  <table>
+    <tr><th>종류</th><th>뜻</th></tr>
+    <tr><td>공간</td><td>방, 실험실, 창고</td></tr>
+    <tr><td>냉장고 · 냉동고 · 냉장/냉동고 · 초저온</td><td>저온 보관 장비. 이 종류와 그 아래 위치는 <b>푸른색</b>으로 표시됩니다</td></tr>
+    <tr><td>서랍장 · 선반 · 시약장 · 캐비닛</td><td>가구. 철제 선반 랙은 선반</td></tr>
+    <tr><td>박스</td><td>여러 소모품을 담아 둔 보관용 상자 (제품 한 개의 포장 상자가 아님)</td></tr>
+    <tr><td>스토리지박스</td><td>시약 · 검체 튜브를 칸에 꽂아 정리하는 81칸 · 100칸 상자</td></tr>
+    <tr><td>없음</td><td>"1칸"처럼 종류가 따로 없는 위치. 상위 위치의 종류를 따릅니다</td></tr>
+  </table>
+  <h3>순서 바꾸기 · 옮기기</h3>
+  <ul>
+    <li><span class="btn">↑</span><span class="btn">↓</span>: 같은 단계 안에서 순서를 바꿉니다. 재고 화면에도 이 순서로 보입니다.</li>
+    <li><b>⠿를 잡고 끌기</b>(PC): 다른 줄의 <b>가운데</b>에 놓으면 그 아래로 들어가고, 줄의 <b>위 · 아래 가장자리</b>(파란 선)에 놓으면 그 앞뒤로 갑니다. 맨 위 칸에 놓으면 최상위가 됩니다.</li>
+    <li>위치를 옮기면 <b>그 안의 하위 위치와 재고가 함께</b> 옮겨집니다. 서랍장을 다른 방으로 옮겼을 때 새로 만들 필요가 없습니다.</li>
+  </ul>
+  <h3>삭제 · 숨김</h3>
+  <ul>
+    <li>한 번도 쓰이지 않은 위치는 완전히 삭제됩니다.</li>
+    <li>기록이 있는 위치는 삭제 대신 <b>숨김</b>이 됩니다. 다시 쓰려면 <span class="btn">복원</span>.</li>
+    <li>재고가 남아 있거나 사용 중인 하위 위치가 있으면 삭제 · 숨김이 안 됩니다. 먼저 재고를 옮기세요.</li>
+  </ul>
+  <div class="box tip"><b>엑셀이 만든 위치</b> 엑셀 일괄등록은 없는 위치를 자동으로 만듭니다. 오타로 생긴 위치가 있는지 올린 뒤 한 번 훑어보고, 쓰이지 않은 것은 삭제하세요.</div>
+</section>
+
+<section id="categories">
+  <h2><span class="no">5</span>분류</h2>
+  <ul>
+    <li><b>대분류</b>는 필수입니다(시약 · 소모품 · 시료 · 기타 등). <b>세부분류</b>는 필요할 때만 씁니다(시료 › 표준물질 등).</li>
+    <li><span class="menu">관리 › 분류</span>에서 추가 · 이름 변경 · 순서 변경 · 삭제를 합니다.</li>
+    <li>이름을 바꾸면 그 분류를 쓰는 제품에 자동으로 반영됩니다.</li>
+    <li>사용 중인 분류는 삭제 대신 숨김이 됩니다.</li>
+    <li>엑셀 일괄등록은 <b>없는 분류를 자동으로 만들지 않습니다.</b> 새 분류가 필요하면 여기서 먼저 만든 뒤 엑셀을 올립니다.</li>
+  </ul>
+</section>
+
+<section id="first">
+  <h2><span class="no">6</span>처음 자료 올리기 (엑셀)</h2>
+  <p>여러 사람이 나눠 적은 자료를 모아 한 번에 올릴 때의 순서입니다.</p>
+  <ol>
+    <li><b>보관위치와 분류를 먼저 만듭니다.</b> (4 · 5장)</li>
+    <li><span class="menu">엑셀</span> → <span class="btn">양식 다운로드</span>. 양식에는 지금의 보관위치 · 분류가 드롭다운으로 들어 있고, <b>작성예시</b> 시트에 자주 묻는 경우의 예시 줄이 있습니다.</li>
+    <li>작성하는 사람들에게 미리 알려 줄 것:
+      <ul>
+        <li>단위는 그 제품의 <b>가장 큰 포장 단위</b>로 적는다(box). 낱개는 <code>box &gt; 10 pkg</code>처럼 적는다.</li>
+        <li>Cat# · Lot · 유효기간을 모르면 비워 둔다.</li>
+        <li>회사 이름 표기를 통일한다(Thermo / Thermo Fisher 처럼 섞지 않기).</li>
+        <li>환자 이름 · 등록번호는 절대 적지 않는다.</li>
+      </ul></li>
+    <li>모은 파일을 올리면 <b>미리보기</b>가 나옵니다. 여기서는 아직 아무것도 등록되지 않습니다.
+      <ul>
+        <li><b>처리</b> 칸에서 줄마다 "새 제품 / 기존 제품에 추가"를 확인합니다.</li>
+        <li><b>단위가 섞인 제품</b> 상자가 뜨면 그 자리에서 기본 단위와 "1 box = 몇 pkg"를 넣어 맞춥니다.</li>
+        <li>빨간 줄은 등록되지 않습니다. <span class="btn">오류 행 엑셀로 받기</span>로 사유와 함께 받아, 적은 사람에게 넘겨 고친 뒤 그 파일을 그대로 다시 올립니다.</li>
+      </ul></li>
+    <li><span class="btn p">등록</span>. 끝나면 대시보드의 <b>정리 필요</b>를 확인합니다.</li>
+  </ol>
+  <div class="box warn"><b>처음에는 조금만</b> 처음 올릴 때는 10~20줄만 먼저 올려 재고 현황에서 모양을 확인하세요. 한꺼번에 올린 뒤 잘못을 발견하면 되돌리기가 어렵습니다(<a href="#reset">12장</a>).</div>
+  <h3>올린 뒤 정리</h3>
+  <table>
+    <tr><th>무엇</th><th>어디서 모아 보나</th><th>고치는 곳</th></tr>
+    <tr><td>Cat# 없는 제품</td><td><span class="menu">제품</span>의 <b>Cat# 없음</b> 체크</td><td>제품을 눌러 <span class="btn">제품 정보 수정</span></td></tr>
+    <tr><td>Lot · 유효기간 없는 재고</td><td><span class="menu">재고 현황</span>의 <b>정리 필요…</b></td><td>줄의 작업 ▾ › Lot 정보 수정</td></tr>
+    <tr><td>같은 제품이 둘로 등록됨</td><td><span class="menu">관리 › 제품 정리</span></td><td>합치기 (7장)</td></tr>
+  </table>
+  <p>급하지 않습니다. 다음 입고 때부터 Lot과 유효기간을 넣으면 자연스럽게 채워집니다.</p>
+</section>
+
+<section id="merge">
+  <h2><span class="no">7</span>제품 정리 (합치기)</h2>
+  <p>같은 제품이 두 개로 등록되었을 때 하나로 합칩니다. 예: 한 사람은 Cat# 없이, 다른 사람은 Cat#를 넣어 올린 경우.</p>
+  <h3>중복 의심 묶음에서 합치기</h3>
+  <ol>
+    <li><span class="menu">관리 › 제품 정리</span>를 엽니다. 회사 · 제품명이 같거나, Cat#가 같고 회사 표기만 다른 제품이 묶음으로 나옵니다.</li>
+    <li><b>남길 제품</b>을 고릅니다. 진짜 Cat#가 있는 쪽이 미리 선택되어 있습니다.</li>
+    <li><span class="btn p">합치기</span>를 누르면 무엇이 옮겨지는지 보여 줍니다. 확인하고 진행합니다.</li>
+  </ol>
+  <ul>
+    <li>합칠 제품의 <b>재고와 주문이 남길 제품으로</b> 옮겨지고, 합칠 제품은 목록에서 숨겨집니다.</li>
+    <li>Lot · 유효기간 · 위치 · 수량과 지난 입출고 기록은 그대로입니다.</li>
+    <li>제품명 · 회사 · Cat# · 단위 · 최소재고는 남길 제품의 값을 씁니다.</li>
+    <li>합친 뒤 예전 회사 · Cat#로 입고하거나 엑셀에 적어도 남긴 제품으로 들어갑니다.</li>
+  </ul>
+  <h3>단위가 다를 때</h3>
+  <p>남길 제품이 box, 합칠 제품이 pkg이면 "1 box = 몇 pkg"를 넣습니다. 합친 재고는 pkg 그대로 보이고 총 재고는 box로 환산됩니다. <b>큰 포장 쪽이 남길 제품</b>이어야 하고, 합칠 제품에 진행 중인 주문이 있으면 그 주문을 먼저 입고 · 마감 · 취소해야 합니다.</p>
+  <h3>같은 제품이 아닐 때</h3>
+  <p>이름은 같지만 실제로 다른 제품(용량 차이 등)이면 <span class="btn">같은 제품 아님</span>을 눌러 목록에서 내립니다. 아래 접힌 목록에서 다시 표시할 수 있습니다.</p>
+  <h3>이름이 조금 다른 같은 제품</h3>
+  <p>자동으로 묶이지 않습니다. <b>직접 골라 합치기</b>에서 두 제품을 검색해 합칩니다.</p>
+  <h3>되돌리기</h3>
+  <p>잘못 합쳤으면 <b>합치기 기록</b>의 <span class="btn">되돌리기</span>. 합친 뒤 그 재고에서 한 입출고는 재고와 함께 원래 제품으로 따라갑니다. 그래서 <b>합친 직후에</b> 쓰는 기능입니다. 여러 번 합쳤으면 최근 것부터 되돌려야 합니다.</p>
+  <div class="box tip"><b>처음에는 하나만</b> 재고가 적은 묶음 하나를 합쳐 보고, 재고 현황에서 결과를 확인한 뒤 나머지를 진행하세요.</div>
+</section>
+
+<section id="accuracy">
+  <h2><span class="no">8</span>재고 정확도 관리</h2>
+  <h3>실사</h3>
+  <ul>
+    <li><span class="menu">실사</span>에서 위치를 골라 재고를 하나씩 "맞음 / 실제 수량"으로 확인합니다. 누구나 할 수 있습니다.</li>
+    <li>한 번에 전체를 하지 말고 <b>위치를 나눠서</b> 돌아가며 합니다. 위치마다 최근 실사일이 표시됩니다.</li>
+    <li>실사 중인 위치에서 다른 사람이 입출고하면 그 항목은 반영되지 않고 다시 세도록 돌아옵니다. 가능하면 사용이 적은 시간에 합니다.</li>
+    <li>차이가 나면 사유(파손 · 분실, 기록 누락 등)를 고르게 되어 있습니다. 사유는 기록에 남습니다.</li>
+  </ul>
+  <h3>한 줄만 틀렸을 때</h3>
+  <p><span class="menu">재고 현황</span> → 그 줄의 작업 ▾ → <b>실사 조정</b>. 실제 수량과 사유를 넣습니다. 수량을 직접 고치는 방법은 이것뿐이고, 고친 기록이 남습니다.</p>
+  <h3>장부 대조</h3>
+  <p><span class="menu">관리 › 설정</span> → <span class="btn">장부 대조 실행</span>. 지금까지의 모든 기록을 처음부터 다시 더해 현재 재고와 같은지 검사합니다. <b>정상이면 항상 "일치"</b>입니다. "불일치"가 나오면 프로그램 문제이므로 화면을 캡처해 개발 담당자에게 알리세요.</p>
+  <h3>경고 기준</h3>
+  <p><span class="menu">관리 › 설정</span>의 <b>유효기간 임박 경고 기준(일)</b>. 기본 30일입니다. 주문에서 도착까지 오래 걸리는 품목이 많으면 늘립니다. 재고 부족 경고는 제품마다 정한 <b>최소재고</b>가 기준입니다.</p>
+</section>
+
+<section id="orders">
+  <h2><span class="no">9</span>주문 정정 · 삭제</h2>
+  <p>주문 요청과 발주는 누구나 합니다. 관리자는 잘못 입력된 것을 바로잡습니다.</p>
+  <ul>
+    <li><span class="menu">주문</span>에서 주문을 열고 <span class="btn">정정</span>: 수량 · 단위 · 요청자 · 발주자 · 구매처 · 단가 · 도착 예정일을 고칩니다. <b>사유가 필수</b>이고 진행 이력에 남습니다.</li>
+    <li>"주문 단위와 제품 단위가 다릅니다"로 입고가 막히면, 정정에서 단위와 수량을 제품 단위 기준으로 고칩니다.</li>
+    <li>입고 기록이 없는 주문은 삭제할 수 있습니다. 삭제된 주문은 관리자에게만 보입니다.</li>
+  </ul>
+</section>
+
+<section id="system">
+  <h2><span class="no">10</span>새 버전과 DB 갱신</h2>
+  <p>기능이 추가되면 화면 위에 띠가 뜹니다. 두 가지가 있습니다.</p>
+  <table>
+    <tr><th>띠</th><th>누구에게</th><th>할 일</th></tr>
+    <tr><td><b>사이트에 새 버전이 올라와 있습니다</b></td><td>모든 사용자</td><td><span class="btn">새 버전으로 새로고침</span>을 누릅니다. 입력 중인 내용이 있으면 먼저 저장하세요</td></tr>
+    <tr><td><b>DB 갱신이 필요합니다</b></td><td>모든 사용자 (갱신은 관리자가)</td><td>아래 순서대로 갱신합니다. 그 전에는 새 기능이 동작하지 않거나 오류가 날 수 있습니다</td></tr>
+  </table>
+  <h3>DB 갱신 순서</h3>
+  <ol>
+    <li>띠의 <span class="btn">갱신 방법 보기</span> 또는 <span class="menu">관리 › 시스템</span>.</li>
+    <li><span class="btn">schema.sql 전체 복사</span>를 누릅니다.</li>
+    <li><span class="btn">Supabase SQL Editor 열기</span>를 눌러 회사 Supabase 계정으로 들어갑니다.</li>
+    <li>편집 칸에 붙여 넣고 <b>Run</b>. "Success. No rows returned"가 나오면 끝입니다.</li>
+    <li>사이트로 돌아와 <span class="btn">다시 확인</span>. DB 버전이 <span class="badge b-green">일치</span>로 바뀌고 띠가 사라집니다.</li>
+  </ol>
+  <ul>
+    <li>여러 번 실행해도 자료는 그대로입니다. 실수로 두 번 눌러도 괜찮습니다.</li>
+    <li>회사 PC가 아니어도 이 화면만으로 할 수 있습니다.</li>
+    <li>반드시 <b>전체</b>를 붙여 넣습니다. 일부만 실행하면 권한 설정이 빠져 사이트가 동작하지 않습니다.</li>
+    <li>빨간 오류 문구가 나오면 문구를 복사해 개발 담당자에게 보내세요. 다시 실행해도 자료에는 문제가 없습니다.</li>
+  </ul>
+  <p><span class="menu">관리 › 시스템</span>의 <b>버전</b> 표에서 사이트 버전과 DB 버전이 맞는지 언제든 볼 수 있습니다.</p>
+</section>
+
+<section id="backup">
+  <h2><span class="no">11</span>백업과 복구</h2>
+  <ul>
+    <li>DB는 <b>매일 새벽 자동으로</b> 백업됩니다. 백업 파일은 암호화되어 회사의 <b>비공개 GitHub 저장소</b>(<code>Ugenecell/inventory-backup</code>)에 90일 동안 보관됩니다.</li>
+    <li>백업할 때마다 실제로 되살려 보고 건수와 장부가 맞는지 검증합니다. 문제가 있으면 실패로 표시되고 메일이 옵니다.</li>
+    <li>엑셀의 <b>전체 자료</b> 내보내기는 사람이 보는 자료입니다. 이것으로는 DB를 되살릴 수 없습니다.</li>
+  </ul>
+  <h3>매월 확인</h3>
+  <ol>
+    <li>회사 GitHub 계정으로 비공개 저장소의 <b>Actions</b> 탭을 엽니다.</li>
+    <li><b>DB backup</b>이 날마다 초록색 체크인지 봅니다. 빨간색이 있으면 눌러서 오류 문구를 개발 담당자에게 보냅니다.</li>
+    <li>가장 최근 실행을 열어 아래 <b>Artifacts</b>에서 백업 파일을 하나 내려받아 사내에 보관합니다(GitHub 계정을 잃었을 때 대비). 파일은 암호화되어 있으니 암호와 따로 둡니다.</li>
+  </ol>
+  <h3>복구가 필요할 때</h3>
+  <p>복구는 <b>새 Supabase 프로젝트를 만들어 거기에 되살린 뒤 사이트 연결을 바꾸는</b> 방식입니다. 운영 중인 DB를 덮어쓰지 않습니다. 필요한 것은 네 가지입니다.</p>
+  <table>
+    <tr><th>필요한 것</th><th>어디에</th></tr>
+    <tr><td>백업 파일</td><td>비공개 저장소의 Actions (또는 내려받아 둔 사본)</td></tr>
+    <tr><td>백업 암호</td><td>비공개 저장소에 저장되어 있고, 회사 비밀번호 관리 도구에도 기록</td></tr>
+    <tr><td>새 Supabase 프로젝트</td><td>복구할 때 새로 만듦</td></tr>
+    <tr><td>회사 GitHub 계정</td><td>복원 작업을 실행하는 데 필요</td></tr>
+  </table>
+  <p>절차는 비공개 저장소의 README에 있습니다. 복구 후에는 모두 쓰던 아이디와 비밀번호로 그대로 로그인합니다. 복구는 자주 하는 일이 아니므로 개발 담당자와 함께 진행하세요.</p>
+  <div class="box warn"><b>백업 암호를 잃으면 백업을 열 수 없습니다.</b> 암호를 바꾸면 그 전의 백업은 예전 암호로만 열리므로, 예전 암호도 90일 동안 함께 보관하세요.</div>
+</section>
+
+<section id="reset">
+  <h2><span class="no">12</span>재고 자료 초기화</h2>
+  <p>초기 자료를 잘못 올려 <b>처음부터 다시 시작</b>해야 할 때만 쓰는 방법입니다. 사이트에는 버튼이 없고, Supabase SQL Editor에서 한 번 실행하는 SQL로 합니다.</p>
+  <table>
+    <tr><th>지워지는 것</th><th>남는 것</th></tr>
+    <tr><td>제품, 재고, 입출고 기록, 주문, 실사 기록, 경고 확인, 제품 합치기 기록, 제품 · Lot 변경 이력</td><td>사용자, 보관위치, 분류, 설정과 그 변경 이력</td></tr>
+  </table>
+  <ol>
+    <li>비공개 저장소의 Actions에서 <b>DB backup</b>을 수동 실행해 직전 백업을 받습니다. <b>되돌릴 방법은 이 백업뿐입니다.</b></li>
+    <li>다른 사람이 쓰지 않는 시간에, 사이트 저장소의 <code>supabase/maintenance/reset-inventory.sql</code> 내용을 SQL Editor에 붙여 넣습니다.</li>
+    <li>위쪽의 <code>v_confirm</code> 값 <code>'아니오'</code>를 <code>'초기화'</code>로 바꾸고 Run. 바꾸지 않으면 아무것도 지워지지 않습니다.</li>
+    <li>결과 표에서 지운 표는 "실행 후"가 0, 남긴 표는 그대로인지 확인합니다.</li>
+    <li>모든 사용자가 새로고침하고, 브라우저에 남은 진행 중 실사는 버립니다.</li>
+  </ol>
+  <div class="box warn"><b>평소에는 쓰지 않습니다.</b> 운영을 시작한 뒤에는 초기화 대신 실사 조정, 제품 합치기, 주문 정정으로 바로잡으세요.</div>
+</section>
+
+<section id="keys">
+  <h2><span class="no">13</span>계정과 열쇠 관리</h2>
+  <p>사이트 안의 관리자 계정과 별개로, 시스템 전체를 쥐고 있는 <b>회사 계정</b>이 있습니다. 이 계정들이 최종 열쇠입니다.</p>
+  <table>
+    <tr><th>열쇠</th><th>무엇을 할 수 있나</th><th>지킬 것</th></tr>
+    <tr><td>회사 GitHub 계정</td><td>사이트 코드 변경, 백업 파일 받기, 복원 실행</td><td>2단계 인증, 로그인 수단을 회사가 관리</td></tr>
+    <tr><td>회사 Supabase 계정</td><td>DB 갱신, DB 비밀번호 변경, 자료 초기화까지 모든 것</td><td>2단계 인증, 로그인 수단을 회사가 관리</td></tr>
+    <tr><td>백업 암호</td><td>백업 파일 열기</td><td>회사 비밀번호 관리 도구에 기록</td></tr>
+  </table>
+  <ul>
+    <li>이 계정들의 비밀번호와 2단계 인증 수단이 <b>한 사람의 개인 휴대폰에만</b> 있지 않게 하세요. 그 사람이 떠나면 아무도 들어갈 수 없습니다.</li>
+    <li>비밀번호, 접속 주소, 백업 암호를 메신저 · 메일 · 문서에 적지 마세요. 정해진 화면에만 직접 입력합니다.</li>
+    <li>담당자가 바뀔 때의 체크리스트는 비공개 저장소의 <code>HANDOVER.md</code>에 있습니다.</li>
+  </ul>
+</section>
+
+<section id="trouble">
+  <h2><span class="no">14</span>문제가 생겼을 때</h2>
+  <table>
+    <tr><th>증상</th><th>먼저 볼 것</th></tr>
+    <tr><td>누가 로그인이 안 된다</td><td>아이디 철자 확인 → 비밀번호를 잊었으면 임시 비밀번호 발급 → "승인 대기"면 사용에 체크</td></tr>
+    <tr><td>화면이 이상하거나 새 기능이 안 보인다</td><td>화면 위의 <b>새 버전으로 새로고침</b>. 띠가 없으면 Ctrl+F5</td></tr>
+    <tr><td>"DB 갱신이 필요합니다"가 계속 뜬다</td><td>10장의 순서로 갱신. 갱신했는데도 뜨면 schema.sql <b>전체</b>를 실행했는지, 오류 없이 끝났는지 확인</td></tr>
+    <tr><td>저장할 때 "Could not find the function …" 같은 낯선 영어 오류가 나온다</td><td>DB 갱신이 덜 된 경우가 대부분입니다. 10장대로 갱신</td></tr>
+    <tr><td>"로그인이 만료되었습니다"가 나온다</td><td>새로고침 후 다시 로그인. 로그인 직후에도 같은 문구가 반복되면 DB 갱신(10장)을 확인</td></tr>
+    <tr><td>엑셀이 올라가지 않는다</td><td>미리보기의 빨간 줄 사유를 봅니다. 양식의 제목 줄을 바꾸지 않았는지 확인</td></tr>
+    <tr><td>수량이 실제와 다르다</td><td>그 줄의 실사 조정(8장). 범위가 넓으면 그 위치를 실사</td></tr>
+    <tr><td>같은 제품이 두 번 보인다</td><td>제품 정리에서 합치기(7장)</td></tr>
+    <tr><td>사이트 전체가 "시작 오류"로 열리지 않는다</td><td>Supabase 프로젝트가 일시정지되었을 수 있습니다. Supabase 대시보드에서 <b>Restore</b>. 자료는 그대로입니다</td></tr>
+    <tr><td>백업 실패 메일이 왔다</td><td>비공개 저장소 Actions의 해당 실행을 열어 오류 문구를 개발 담당자에게 전달. DB 비밀번호를 바꿨다면 접속 주소도 다시 넣어야 합니다</td></tr>
+    <tr><td>모르는 가입 신청이 쌓인다</td><td>승인하지 않으면 자료에 접근할 수 없습니다. 많아지면 개발 담당자에게 알려 주세요</td></tr>
+  </table>
+  <p>개발 담당자에게 알릴 때는 <b>언제, 어느 화면에서, 무엇을 눌렀는지, 화면에 나온 문구</b>를 함께 보내면 빨리 해결됩니다.</p>
+</section>
+
+<section id="dont">
+  <h2><span class="no">15</span>하면 안 되는 것</h2>
+  <ul>
+    <li><b>환자 이름 · 등록번호 등 개인정보를 입력하지 않습니다.</b> 시료는 내부 코드로만 관리합니다. 자료는 회사 밖의 클라우드 서버에 저장됩니다.</li>
+    <li>Supabase 화면에서 표의 값을 직접 고치지 않습니다. 기록과 재고가 어긋납니다. 수량은 실사 조정으로 고칩니다.</li>
+    <li>Supabase에서 사용자를 직접 삭제하지 않습니다. 기록이 깨집니다. 사용 해제를 씁니다.</li>
+    <li>schema.sql의 일부만 실행하지 않습니다.</li>
+    <li>초기화 SQL을 평소 갱신 때 함께 실행하지 않습니다.</li>
+    <li>비밀번호 · 접속 주소 · 백업 암호를 메신저나 메일로 보내지 않습니다.</li>
+    <li>모르는 가입 신청을 승인하지 않습니다.</li>
+    <li>공용 PC에서 로그인한 채로 자리를 비우지 않습니다. 왼쪽 아래 로그아웃을 누릅니다.</li>
+  </ul>
+</section>
+</main>
+</div>
+<footer>UGENECELL 재고관리 시스템 · 관리자 매뉴얼 · <a href="guide.html">사용 방법</a> · <a href="overview.html">구조 · 보안 안내</a></footer>
+</body>
+</html>

@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>구조와 보안 안내 · UGENECELL 재고관리 시스템</title>
+<style>
+  :root {
+    --brand: #147FB3; --brand-2: #01ACEE; --brand-soft: #E8F4FA;
+    --ink: #16212C; --muted: #5F6B77; --line: #E2E8EE; --bg: #F6F8FA; --card: #fff;
+    --green: #1F9D55; --green-soft: #E7F6EE; --orange: #C9700B; --orange-soft: #FDF2E4;
+    --red: #D0342C; --red-soft: #FCEBEA; --purple: #7A4CC2; --purple-soft: #F1ECFA;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.7; font-size: 15px;
+    font-family: "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; word-break: keep-all; }
+  .wrap { display: grid; grid-template-columns: 240px minmax(0, 1fr); max-width: 1180px; margin: 0 auto; gap: 28px; padding: 28px 24px 60px; }
+  header.top { background: linear-gradient(120deg, #0E5F87, var(--brand) 55%, var(--brand-2)); color: #fff; }
+  header.top .in { max-width: 1180px; margin: 0 auto; padding: 34px 24px 30px; }
+  header.top h1 { margin: 0 0 6px; font-size: 28px; letter-spacing: -0.02em; }
+  header.top p { margin: 0; opacity: .9; }
+  header.top .meta { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+  header.top .meta span { background: rgba(255,255,255,.16); border-radius: 999px; padding: 3px 12px; font-size: 13px; }
+  nav.toc { position: sticky; top: 20px; align-self: start; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 14px; font-size: 14px; }
+  nav.toc b { display: block; margin: 0 6px 6px; font-size: 13px; color: var(--muted); }
+  nav.toc a { display: block; padding: 5px 8px; border-radius: 8px; color: var(--ink); text-decoration: none; }
+  nav.toc a:hover { background: var(--brand-soft); color: var(--brand); }
+  table.quick td:last-child { white-space: nowrap; width: 1%; }
+  a.go { display: flex; align-items: center; gap: 7px; padding: 3px 8px 3px 4px; margin: 1px 0; border-radius: 8px; color: var(--ink); text-decoration: none; font-size: 13.5px; }
+  a.go:hover { background: var(--brand-soft); color: var(--brand); }
+  a.go .n { min-width: 22px; text-align: center; background: var(--brand-soft); color: var(--brand); border-radius: 6px; font-size: 12px; font-weight: 700; padding: 1px 5px; }
+  nav.toc .sub { padding-left: 20px; font-size: 13px; color: var(--muted); }
+  main section { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 26px 30px; margin-bottom: 20px; scroll-margin-top: 16px; }
+  h2 { margin: 0 0 14px; font-size: 21px; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
+  h2 .no { background: var(--brand); color: #fff; border-radius: 8px; font-size: 13px; padding: 2px 9px; }
+  h3 { margin: 22px 0 8px; font-size: 16.5px; }
+  p { margin: 8px 0; }
+  ul, ol { margin: 8px 0; padding-left: 22px; }
+  li { margin: 3px 0; }
+  code, kbd { background: #EEF2F5; border-radius: 5px; padding: 1px 6px; font-size: 13.5px; }
+  .btn { display: inline-block; border: 1px solid #C9D3DC; background: #fff; border-radius: 7px; padding: 0 8px; font-size: 13px; font-weight: 600; line-height: 1.75; white-space: nowrap; }
+  .btn.p { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .menu { display: inline-block; background: var(--brand-soft); color: var(--brand); border-radius: 6px; padding: 0 7px; font-weight: 700; font-size: 13.5px; white-space: nowrap; }
+  .badge { display: inline-block; border-radius: 999px; padding: 0 9px; font-size: 12.5px; font-weight: 700; line-height: 1.8; white-space: nowrap; }
+  .b-gray { background: #EEF1F4; color: #4C5866; } .b-blue { background: var(--brand-soft); color: var(--brand); }
+  .b-green { background: var(--green-soft); color: var(--green); } .b-orange { background: var(--orange-soft); color: var(--orange); }
+  .b-red { background: var(--red-soft); color: var(--red); } .b-purple { background: var(--purple-soft); color: var(--purple); }
+  .box { border-radius: 12px; padding: 12px 16px; margin: 12px 0; border: 1px solid; }
+  .box.tip { background: var(--brand-soft); border-color: #C6E2F1; }
+  .box.warn { background: var(--orange-soft); border-color: #F3D9B5; }
+  .box.ok { background: var(--green-soft); border-color: #C2E8D2; }
+  .box b:first-child { margin-right: 4px; }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; }
+  .flow span { background: #fff; border: 1.5px solid var(--brand); color: var(--brand); border-radius: 10px; padding: 4px 12px; font-weight: 700; font-size: 14px; }
+  .flow i { color: var(--muted); font-style: normal; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 14px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #F3F6F8; font-weight: 700; white-space: nowrap; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 12px 0; }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .card h4 { margin: 0 0 4px; font-size: 15px; }
+  .card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+  .faq dt { font-weight: 700; margin-top: 14px; }
+  .faq dd { margin: 4px 0 0; color: #33404D; }
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 10px 0 30px; }
+  @media (max-width: 860px) {
+    .wrap { grid-template-columns: 1fr; padding: 16px 12px 40px; }
+    nav.toc { position: static; }
+    main section { padding: 20px 18px; }
+    th { white-space: normal; }
+  }
+  @media print {
+    body { background: #fff; font-size: 12.5px; }
+    nav.toc { display: none; }
+    .wrap { display: block; padding: 0; }
+    header.top { color: #000; background: none; border-bottom: 2px solid var(--brand); }
+    header.top .meta span { background: #EEF2F5; }
+    main section { border: none; padding: 10px 0; break-inside: auto; }
+    h2 { break-after: avoid; }
+    .box, table, .card { break-inside: avoid; }
+  }
+
+  /* 모식도 · 단계 · 겹겹의 문 (관리자 매뉴얼, 구조 안내) */
+  .diagram { overflow-x: auto; margin: 12px 0; border: 1px solid var(--line); border-radius: 12px; background: #FBFCFD; padding: 10px; }
+  .diagram svg { display: block; width: 100%; min-width: 720px; height: auto; }
+  .diagram svg text { font-family: inherit; }
+  .t-h { font-size: 16px; font-weight: 700; fill: #16212C; }
+  .t-s { font-size: 13.5px; font-weight: 600; fill: #33404D; }
+  .t-n { font-size: 12.5px; fill: #5F6B77; }
+  .t-a { font-size: 12.5px; font-weight: 700; fill: #147FB3; }
+  .t-g { font-size: 12px; fill: #6B7785; }
+  .steps { display: grid; gap: 8px; margin: 12px 0; }
+  .steps > div { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  .steps b { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--brand); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
+  .layers { margin: 14px 0; }
+  .layer { border: 1.6px solid; border-radius: 14px; padding: 10px 14px 14px; }
+  .layer > .lab { display: block; font-weight: 700; font-size: 13.5px; margin-bottom: 8px; }
+  .l1 { border-color: #B8C2CC; background: #F6F8FA; } .l1 > .lab { color: #5F6B77; }
+  .l2 { border-color: #E8B27A; background: #FDF2E4; } .l2 > .lab { color: #9A5607; }
+  .l3 { border-color: #9CCDE6; background: #E8F4FA; } .l3 > .lab { color: #0E5F87; }
+  .l4 { border-color: #C3B0E8; background: #F1ECFA; } .l4 > .lab { color: #5B38A0; }
+  .l5 { border-color: #9AD6B4; background: #E7F6EE; } .l5 > .lab { color: #16733F; }
+  .inner2 { display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px; align-items: stretch; }
+  .inner2 .layer small { color: #33404D; font-size: 13px; }
+  @media (max-width: 700px) { .inner2 { grid-template-columns: 1fr; } }
+  .core { background: #fff; border: 2px solid var(--green); border-radius: 12px; padding: 14px; text-align: center; font-weight: 700; }
+  .core small { font-weight: 400; color: var(--muted); }
+  footer a, .box a, td a, p a, li a { color: var(--brand); }
+  @media print { .diagram { border: none; padding: 0; } .diagram svg { min-width: 0; } .layer { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <h1>구조와 보안 안내</h1>
+  <p>유진셀(UGENECELL) 재고관리 시스템이 무엇으로 이루어져 있고, 자료가 어떻게 지켜지는지 · <a href="./" style="color:#fff">사이트로 가기 →</a></p>
+  <div class="meta"><span>대상: 개발 지식이 없는 관리자 · 책임자</span><span>사용법은 <a href="guide.html" style="color:#fff">사용 방법</a></span><span>관리 절차는 <a href="admin-guide.html" style="color:#fff">관리자 매뉴얼</a></span><span>2026-12 기준</span></div>
+</div></header>
+
+<div class="wrap">
+<nav class="toc">
+  <b>목차</b>
+  <a href="#summary">1. 한 장 요약</a>
+  <a href="#map">2. 전체 모식도</a>
+  <a href="#parts">3. 구성 요소</a>
+  <a href="#flow">4. 자료가 흐르는 길</a>
+  <a href="#data">5. 자료를 담는 방식</a>
+  <a href="#principles">6. 설계 원칙</a>
+  <a href="#doors">7. 보안: 겹겹의 문</a>
+  <a href="#roles">8. 누가 무엇을 할 수 있나</a>
+  <a href="#public">9. 공개된 것과 비밀인 것</a>
+  <a href="#level">10. 보안 수준 요약</a>
+  <a href="#backup">11. 백업과 복구</a>
+  <a href="#depend">12. 회사 밖에 기대는 것</a>
+  <a href="#duty">13. 책임 구분</a>
+  <a href="#words">14. 용어 풀이</a>
+</nav>
+
+<main>
+<section id="summary">
+  <h2><span class="no">1</span>한 장 요약</h2>
+  <div class="grid">
+    <div class="card"><h4>무엇인가</h4><p>연구소의 시약 · 소모품 · 시료 재고를 여러 사람이 함께 기록하는 웹사이트. 설치 없이 브라우저로 씁니다.</p></div>
+    <div class="card"><h4>어디에 있나</h4><p>화면은 GitHub, 자료는 Supabase라는 두 외부 서비스에 있습니다. 회사 서버는 없습니다.</p></div>
+    <div class="card"><h4>누가 볼 수 있나</h4><p>화면은 누구나 열 수 있지만, 자료는 관리자가 승인한 사람만 봅니다.</p></div>
+    <div class="card"><h4>잘못되면</h4><p>모든 변경이 기록으로 남아 추적할 수 있고, 매일 새벽 백업으로 되살릴 수 있습니다.</p></div>
+  </div>
+  <div class="box tip"><b>가장 중요한 세 가지</b> ① 환자정보는 넣지 않는다 ② 회사 GitHub · Supabase 계정과 백업 암호를 잃지 않는다 ③ 아는 사람만 승인한다.</div>
+</section>
+
+<section id="map">
+  <h2><span class="no">2</span>전체 모식도</h2>
+  <div class="diagram">
+  <svg viewBox="0 0 920 470" role="img" aria-label="시스템 전체 구조: 사용자, 사이트 화면, 자료 저장소, 백업, 회사 계정, 외부 도움 서비스">
+    <defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#147FB3"/></marker>
+      <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#8A96A3"/></marker>
+    </defs>
+    <!-- 사용자 -->
+    <rect x="16" y="170" width="180" height="120" rx="14" fill="#fff" stroke="#16212C" stroke-width="1.6"/>
+    <text x="106" y="200" text-anchor="middle" class="t-h">사용자</text>
+    <text x="106" y="224" text-anchor="middle" class="t-s">PC · 태블릿 · 휴대폰의</text>
+    <text x="106" y="243" text-anchor="middle" class="t-s">웹 브라우저</text>
+    <text x="106" y="270" text-anchor="middle" class="t-n">연구원 · 관리자 약 10명</text>
+    <!-- 사이트 화면 -->
+    <rect x="320" y="24" width="260" height="110" rx="14" fill="#E8F4FA" stroke="#147FB3" stroke-width="1.6"/>
+    <text x="450" y="54" text-anchor="middle" class="t-h">① 사이트 화면</text>
+    <text x="450" y="77" text-anchor="middle" class="t-s">GitHub (공개 저장소)</text>
+    <text x="450" y="100" text-anchor="middle" class="t-n">화면을 그리는 파일만 있음</text>
+    <text x="450" y="118" text-anchor="middle" class="t-n">재고 자료는 여기에 없음</text>
+    <!-- 자료 저장소 -->
+    <rect x="320" y="180" width="260" height="140" rx="14" fill="#E7F6EE" stroke="#1F9D55" stroke-width="1.6"/>
+    <text x="450" y="210" text-anchor="middle" class="t-h">② 자료 저장소</text>
+    <text x="450" y="233" text-anchor="middle" class="t-s">Supabase (클라우드 DB)</text>
+    <text x="450" y="258" text-anchor="middle" class="t-n">로그인 확인 · 재고 자료 · 기록</text>
+    <text x="450" y="276" text-anchor="middle" class="t-n">업무 규칙(권한 · 수량 계산)</text>
+    <text x="450" y="300" text-anchor="middle" class="t-n">승인된 사람만 통과</text>
+    <!-- 백업 -->
+    <rect x="690" y="180" width="214" height="140" rx="14" fill="#F1ECFA" stroke="#7A4CC2" stroke-width="1.6"/>
+    <text x="797" y="210" text-anchor="middle" class="t-h">③ 백업</text>
+    <text x="797" y="233" text-anchor="middle" class="t-s">GitHub (비공개 저장소)</text>
+    <text x="797" y="258" text-anchor="middle" class="t-n">매일 새벽 복사 → 검증</text>
+    <text x="797" y="276" text-anchor="middle" class="t-n">→ 암호화해서 90일 보관</text>
+    <text x="797" y="300" text-anchor="middle" class="t-n">회사 계정만 접근</text>
+    <!-- 회사 계정 -->
+    <rect x="690" y="24" width="214" height="110" rx="14" fill="#FDF2E4" stroke="#C9700B" stroke-width="1.6"/>
+    <text x="797" y="54" text-anchor="middle" class="t-h">회사 계정 (열쇠)</text>
+    <text x="797" y="77" text-anchor="middle" class="t-s">GitHub · Supabase 계정</text>
+    <text x="797" y="100" text-anchor="middle" class="t-n">화면 변경 · DB 갱신 · 복원</text>
+    <text x="797" y="118" text-anchor="middle" class="t-n">2단계 인증으로 보호</text>
+    <!-- 외부 도움 -->
+    <rect x="320" y="370" width="260" height="80" rx="14" fill="#fff" stroke="#8A96A3" stroke-width="1.4" stroke-dasharray="6 5"/>
+    <text x="450" y="398" text-anchor="middle" class="t-h">외부 도움 서비스</text>
+    <text x="450" y="420" text-anchor="middle" class="t-n">바코드 제품 정보 조회 · 화면용 부품 배포</text>
+    <text x="450" y="437" text-anchor="middle" class="t-n">재고 수량 · 사용자 정보는 보내지 않음</text>
+    <!-- 화살표 -->
+    <path d="M196 195 C250 150 270 100 318 86" fill="none" stroke="#147FB3" stroke-width="2" marker-end="url(#ah)"/>
+    <text x="112" y="150" class="t-a">1 화면을 받아 옴</text>
+    <path d="M198 240 H316" fill="none" stroke="#147FB3" stroke-width="2" marker-end="url(#ah)" marker-start="url(#ah)"/>
+    <text x="222" y="228" class="t-a">2 로그인 후</text>
+    <text x="212" y="262" class="t-a">자료를 주고받음</text>
+    <path d="M582 250 H686" fill="none" stroke="#7A4CC2" stroke-width="2" marker-end="url(#ah)"/>
+    <text x="596" y="242" class="t-a">3 매일 복사</text>
+    <path d="M690 80 H584" fill="none" stroke="#8A96A3" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ag)"/>
+    <path d="M720 134 C700 160 640 170 584 196" fill="none" stroke="#8A96A3" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ag)"/>
+    <text x="598" y="72" class="t-g">관리</text>
+    <path d="M150 290 C190 370 250 405 316 410" fill="none" stroke="#8A96A3" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ag)"/>
+    <text x="96" y="345" class="t-g">필요할 때만</text>
+  </svg>
+  </div>
+  <p>읽는 법: 사용자의 브라우저가 <b>① 화면</b>을 받아 오고, 로그인한 뒤 <b>② 자료 저장소</b>와 자료를 주고받습니다. 자료 저장소의 내용은 매일 새벽 <b>③ 백업</b>으로 복사됩니다. 이 모든 것을 관리하는 열쇠가 <b>회사 계정</b>입니다.</p>
+  <div class="box ok"><b>화면과 자료가 따로 있습니다</b> 화면 파일은 누구나 볼 수 있어도 그 안에는 재고 자료가 없습니다. 자료는 로그인과 승인을 통과해야만 자료 저장소에서 받아 옵니다.</div>
+</section>
+
+<section id="parts">
+  <h2><span class="no">3</span>구성 요소</h2>
+  <table>
+    <tr><th>구성 요소</th><th>하는 일</th><th>운영하는 곳</th><th>들어 있는 것</th><th>비용</th></tr>
+    <tr><td><b>① 사이트 화면</b></td><td>메뉴 · 표 · 입력 창을 그림</td><td>GitHub (미국 회사)의 무료 웹 게시 기능</td><td>화면 파일, 사용 설명서. 자료 없음</td><td>무료</td></tr>
+    <tr><td><b>② 자료 저장소</b></td><td>로그인 확인, 자료 보관, 권한과 수량 계산</td><td>Supabase (미국 회사)의 클라우드, 아시아 · 태평양 지역 서버</td><td>제품, 재고, 입출고 기록, 주문, 실사, 사용자 계정</td><td>무료 요금제</td></tr>
+    <tr><td><b>③ 백업</b></td><td>매일 새벽 자료 전체를 복사해 보관</td><td>GitHub의 회사 비공개 저장소</td><td>암호화된 백업 파일 (최근 90일)</td><td>무료 한도 안</td></tr>
+    <tr><td><b>회사 계정</b></td><td>위 세 가지를 관리하는 로그인</td><td>회사</td><td>—</td><td>—</td></tr>
+    <tr><td><b>외부 도움 서비스</b></td><td>바코드로 제품 이름 찾기, 화면에 쓰는 부품(엑셀 처리 등) 제공</td><td>미국 FDA 조회 서비스, 공개 배포 서버</td><td>—</td><td>무료</td></tr>
+  </table>
+  <p>회사 안에 서버나 설치 프로그램이 없습니다. 인터넷과 브라우저만 있으면 어디서나 쓸 수 있고, 반대로 인터넷이 끊기거나 위 서비스가 멈추면 쓸 수 없습니다.</p>
+</section>
+
+<section id="flow">
+  <h2><span class="no">4</span>자료가 흐르는 길</h2>
+  <p>"택배가 와서 입고를 등록한다"를 예로 들면 이렇게 흘러갑니다.</p>
+  <div class="steps">
+    <div><b>1</b><span>사용자가 입고 화면에서 제품 · 수량 · 위치를 넣고 저장</span></div>
+    <div><b>2</b><span>브라우저가 자료 저장소에 "입고해 달라"고 요청</span></div>
+    <div><b>3</b><span>자료 저장소가 확인: 로그인했는가, 승인된 사람인가, 값이 올바른가</span></div>
+    <div><b>4</b><span>입고 기록 한 줄을 남기고, 그 위치의 수량을 늘림 (둘이 항상 함께)</span></div>
+    <div><b>5</b><span>모든 사용자의 화면에 바뀐 재고가 보임</span></div>
+    <div><b>6</b><span>그날 새벽, 이 내용이 백업에 포함됨</span></div>
+  </div>
+  <p>중요한 점은 <b>3번의 확인을 화면이 아니라 자료 저장소가 한다</b>는 것입니다. 누군가 화면을 조작해도 자료 저장소가 규칙에 맞지 않는 요청은 거절합니다.</p>
+</section>
+
+<section id="data">
+  <h2><span class="no">5</span>자료를 담는 방식</h2>
+  <div class="diagram">
+  <svg viewBox="0 0 920 300" role="img" aria-label="자료 구조: 제품, 재고단위, 위치별 수량, 그리고 입출고 기록">
+    <rect x="20" y="30" width="220" height="90" rx="12" fill="#E8F4FA" stroke="#147FB3" stroke-width="1.6"/>
+    <text x="130" y="58" text-anchor="middle" class="t-h">제품</text>
+    <text x="130" y="80" text-anchor="middle" class="t-n">회사 + 카탈로그 번호로 구분</text>
+    <text x="130" y="98" text-anchor="middle" class="t-n">예: ○○ Kit, 기본 단위 box</text>
+    <rect x="300" y="30" width="240" height="90" rx="12" fill="#E8F4FA" stroke="#147FB3" stroke-width="1.6"/>
+    <text x="420" y="58" text-anchor="middle" class="t-h">재고단위 (Lot)</text>
+    <text x="420" y="80" text-anchor="middle" class="t-n">Lot · 유효기간 · 개봉 여부 ·</text>
+    <text x="420" y="98" text-anchor="middle" class="t-n">소분 여부가 다르면 따로</text>
+    <rect x="600" y="30" width="300" height="90" rx="12" fill="#E8F4FA" stroke="#147FB3" stroke-width="1.6"/>
+    <text x="750" y="58" text-anchor="middle" class="t-h">위치별 수량</text>
+    <text x="750" y="80" text-anchor="middle" class="t-n">냉동고 2 › 1칸에 3 box</text>
+    <text x="750" y="98" text-anchor="middle" class="t-n">서랍장 7에 4 pkg</text>
+    <path d="M242 75 H296" stroke="#147FB3" stroke-width="2" fill="none" marker-end="url(#ah)"/>
+    <path d="M542 75 H596" stroke="#147FB3" stroke-width="2" fill="none" marker-end="url(#ah)"/>
+    <rect x="20" y="180" width="520" height="96" rx="12" fill="#E7F6EE" stroke="#1F9D55" stroke-width="1.6"/>
+    <text x="280" y="208" text-anchor="middle" class="t-h">기록 (지우거나 고칠 수 없음)</text>
+    <text x="280" y="230" text-anchor="middle" class="t-n">입고 +5 · 출고 −1 · 이동 · 소분 · 실사 조정 … 누가, 언제, 어디서</text>
+    <text x="280" y="252" text-anchor="middle" class="t-n">모든 변경이 한 줄씩 쌓임</text>
+    <rect x="600" y="180" width="300" height="96" rx="12" fill="#fff" stroke="#1F9D55" stroke-width="1.6" stroke-dasharray="6 5"/>
+    <text x="750" y="212" text-anchor="middle" class="t-h">기록을 모두 더하면</text>
+    <text x="750" y="236" text-anchor="middle" class="t-h">= 지금의 수량</text>
+    <text x="750" y="258" text-anchor="middle" class="t-n">"장부 대조"가 이것을 검사</text>
+    <path d="M542 228 H596" stroke="#1F9D55" stroke-width="2" fill="none" marker-end="url(#ah)"/>
+    <path d="M750 122 V176" stroke="#8A96A3" stroke-width="1.6" stroke-dasharray="5 4" fill="none" marker-end="url(#ag)" marker-start="url(#ag)"/>
+  </svg>
+  </div>
+  <ul>
+    <li><b>제품</b> 하나 아래에 <b>재고단위</b>가 여러 개 있습니다. 같은 제품이라도 Lot이 다르거나, 일부만 개봉했거나, 나눠 담았으면 따로 관리합니다.</li>
+    <li>재고단위마다 <b>어느 위치에 몇 개</b>가 있는지 적습니다.</li>
+    <li>수량은 누가 직접 고쳐 쓰는 숫자가 아니라, <b>기록을 더한 결과</b>입니다. 그래서 수량이 이상하면 언제 누가 무엇을 했는지 거슬러 올라갈 수 있습니다.</li>
+  </ul>
+  <p>이 밖에 주문(요청 → 발주 → 입고), 실사 결과, 변경 이력(누가 제품 · 위치 · 사용자를 어떻게 바꿨는지), 사용자 계정이 함께 저장됩니다.</p>
+</section>
+
+<section id="principles">
+  <h2><span class="no">6</span>설계 원칙</h2>
+  <table>
+    <tr><th>원칙</th><th>뜻</th><th>이유</th></tr>
+    <tr><td><b>기록은 지우지 않는다</b></td><td>입출고 · 주문 이력 · 실사 · 변경 이력은 관리자도 고치거나 지울 수 없음. 틀리면 새 기록으로 정정</td><td>나중에 원인을 추적할 수 있어야 함</td></tr>
+    <tr><td><b>수량은 기록의 합계</b></td><td>수량만 따로 고치는 길이 없음</td><td>기록과 수량이 어긋나지 않게</td></tr>
+    <tr><td><b>규칙은 한 곳에</b></td><td>권한과 계산을 자료 저장소가 담당</td><td>어느 화면 · 엑셀로 넣어도 같은 규칙이 적용되게</td></tr>
+    <tr><td><b>화면은 열려 있어도 자료는 닫혀 있다</b></td><td>승인 전에는 아무 자료도 받지 못함</td><td>사이트 주소가 알려져도 자료는 안전하게</td></tr>
+    <tr><td><b>막기보다 알린다</b></td><td>만료된 시약도 출고를 막지 않고 표시만 함</td><td>현장의 판단을 존중. 편하게 쓰면서 추적은 가능하게</td></tr>
+    <tr><td><b>일단 넣고 나중에 정리</b></td><td>카탈로그 번호 · Lot을 몰라도 등록 가능. 중복은 나중에 합침</td><td>처음 자료가 완벽할 수 없음</td></tr>
+    <tr><td><b>되살릴 수 있게</b></td><td>매일 백업, 백업마다 실제로 되살려 검증</td><td>외부 서비스에 자료를 맡기는 구조의 보험</td></tr>
+  </table>
+</section>
+
+<section id="doors">
+  <h2><span class="no">7</span>보안: 겹겹의 문</h2>
+  <p>자료에 닿으려면 바깥에서 안쪽으로 문을 차례로 통과해야 합니다.</p>
+  <div class="layers">
+    <div class="layer l1"><span class="lab">인터넷의 누구나 — 화면을 열 수 있음 (자료는 없음)</span>
+      <div class="layer l2"><span class="lab">문 1 · 로그인 — 아이디와 비밀번호가 있어야 함</span>
+        <div class="layer l3"><span class="lab">문 2 · 관리자 승인 — 가입해도 승인 전에는 아무것도 볼 수 없음</span>
+          <div class="layer l4"><span class="lab">문 3 · 정해진 기능만 — 자료를 통째로 꺼내거나 표를 직접 고칠 수 없음</span>
+            <div class="inner2">
+              <div class="core">재고 자료와 기록<br><small>승인된 사용자가 보고 입출고하는 곳<br>기록은 누구도 고치거나 지울 수 없음 · 매일 백업</small></div>
+              <div class="layer l5"><span class="lab">문 4 · 관리자만</span><small>사용자 승인 · 보관위치 · 분류<br>제품 합치기 · 주문 정정 · 설정</small></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li>각 문은 <b>자료 저장소 쪽에서</b> 확인합니다. 화면을 조작해서 건너뛸 수 없습니다.</li>
+    <li>비밀번호는 암호화되어 저장됩니다. 관리자도 다른 사람의 비밀번호를 볼 수 없고, 잊으면 임시 비밀번호를 새로 발급합니다.</li>
+    <li>퇴사자는 "사용 해제"하는 순간 문 2에서 막힙니다.</li>
+  </ul>
+</section>
+
+<section id="roles">
+  <h2><span class="no">8</span>누가 무엇을 할 수 있나</h2>
+  <table>
+    <tr><th>누구</th><th>화면 열기</th><th>자료 보기 · 입출고</th><th>관리 기능</th><th>기록 삭제</th><th>전체 초기화 · 복원</th></tr>
+    <tr><td>로그인하지 않은 사람</td><td>가능</td><td>불가</td><td>불가</td><td>불가</td><td>불가</td></tr>
+    <tr><td>가입만 한 사람 (승인 대기)</td><td>가능</td><td>불가</td><td>불가</td><td>불가</td><td>불가</td></tr>
+    <tr><td>일반 사용자</td><td>가능</td><td><b>가능</b> (전체 자료)</td><td>불가</td><td>불가</td><td>불가</td></tr>
+    <tr><td>사이트 관리자</td><td>가능</td><td><b>가능</b></td><td><b>가능</b></td><td>불가</td><td>불가</td></tr>
+    <tr><td>회사 계정을 가진 사람</td><td colspan="3">사이트 관리자와 별개. 사이트 밖에서 시스템 자체를 관리</td><td colspan="2"><b>가능</b> (자료 저장소에 직접 접근)</td></tr>
+  </table>
+  <ul>
+    <li>승인된 사용자는 모두 <b>같은 범위</b>의 자료를 봅니다. 부서별 · 품목별로 나눠 보이게 하는 기능은 없습니다.</li>
+    <li>사이트 관리자도 기록을 지울 수 없습니다. 기록 삭제와 초기화는 회사 계정으로 자료 저장소에 직접 들어가야만 가능합니다.</li>
+    <li>그래서 <b>회사 계정이 가장 강한 권한</b>이고, 가장 잘 지켜야 합니다.</li>
+  </ul>
+</section>
+
+<section id="public">
+  <h2><span class="no">9</span>공개된 것과 비밀인 것</h2>
+  <table>
+    <tr><th>구분</th><th>무엇</th><th>설명</th></tr>
+    <tr><td><span class="badge b-blue">공개</span></td><td>사이트 주소, 화면 파일, 사용 설명서</td><td>누구나 볼 수 있음. 자료가 들어 있지 않음</td></tr>
+    <tr><td><span class="badge b-blue">공개</span></td><td>자료 저장소의 주소와 공개용 열쇠</td><td>화면이 자료 저장소를 찾아가는 데 필요. 이것만으로는 자료를 볼 수 없도록 만들어진 값</td></tr>
+    <tr><td><span class="badge b-orange">승인된 사람만</span></td><td>제품, 재고, 기록, 주문, 실사, 사용자 이름</td><td>로그인과 승인을 통과해야 보임</td></tr>
+    <tr><td><span class="badge b-red">비밀</span></td><td>자료 저장소의 비밀번호와 접속 주소</td><td>백업 작업만 사용. 비공개 저장소의 보관함에만 있음</td></tr>
+    <tr><td><span class="badge b-red">비밀</span></td><td>백업 암호</td><td>백업 파일을 여는 열쇠. 비공개 저장소와 회사 비밀번호 관리 도구에만</td></tr>
+    <tr><td><span class="badge b-red">비밀</span></td><td>회사 GitHub · Supabase 계정의 로그인 정보</td><td>시스템 전체의 열쇠</td></tr>
+    <tr><td><span class="badge b-gray">저장하지 않음</span></td><td>환자 이름 · 등록번호 등 개인 식별 정보</td><td>입력하지 않는 것이 규칙. 시료는 내부 코드로만 관리</td></tr>
+  </table>
+</section>
+
+<section id="level">
+  <h2><span class="no">10</span>보안 수준 요약</h2>
+  <p>사내 재고를 편하게 관리하는 것이 목적이라, 은행이나 병원 시스템 수준의 통제를 목표로 하지 않았습니다. 항목별 수준은 이렇습니다.</p>
+  <table>
+    <tr><th>항목</th><th>수준</th><th>내용</th><th>사람이 지킬 것</th></tr>
+    <tr><td>외부인의 자료 열람 차단</td><td><span class="badge b-green">강함</span></td><td>로그인과 승인 없이는 자료를 받을 수 없음</td><td>아는 사람만 승인</td></tr>
+    <tr><td>기록의 보존과 추적</td><td><span class="badge b-green">강함</span></td><td>기록은 고치거나 지울 수 없고, 누가 언제 했는지 남음</td><td>—</td></tr>
+    <tr><td>관리 기능의 통제</td><td><span class="badge b-green">강함</span></td><td>관리 기능은 관리자만, 자료 저장소에서 다시 확인</td><td>관리자는 필요한 사람만, 두 명 이상</td></tr>
+    <tr><td>백업</td><td><span class="badge b-green">강함</span></td><td>매일 자동, 되살려 검증, 암호화, 비공개 보관</td><td>월 1회 성공 여부 확인, 암호 보관</td></tr>
+    <tr><td>자료 유실 범위</td><td><span class="badge b-orange">보통</span></td><td>백업이 하루 한 번이라 사고 시 최대 하루치를 잃을 수 있음</td><td>—</td></tr>
+    <tr><td>로그인 비밀번호</td><td><span class="badge b-orange">주의</span></td><td>편의를 위해 짧은 비밀번호(숫자 4자리)를 허용</td><td>아이디를 외부에 알리지 않기, 관리자는 긴 비밀번호 사용</td></tr>
+    <tr><td>접속 장소</td><td><span class="badge b-orange">주의</span></td><td>인터넷 어디서나 접속 가능 (사내로 제한하지 않음)</td><td>공용 PC에서는 로그아웃</td></tr>
+    <tr><td>사용자 사이의 구분</td><td><span class="badge b-gray">단순</span></td><td>승인된 사용자는 모두 전체 자료를 보고 내려받을 수 있음</td><td>내보낸 엑셀 파일의 외부 반출 주의</td></tr>
+    <tr><td>회사 계정</td><td><span class="badge b-orange">주의</span></td><td>GitHub · Supabase 계정이 시스템 전체의 열쇠</td><td>2단계 인증, 담당자 변경 시 인계</td></tr>
+    <tr><td>개인정보</td><td><span class="badge b-gray">규칙</span></td><td>환자정보 입력을 기술적으로 막지는 못함</td><td>입력하지 않기</td></tr>
+  </table>
+  <p>세부 위험 평가와 보완 계획은 외부에 공개하지 않고, 회사의 비공개 저장소 문서(<code>HANDOVER.md</code>)에 따로 두었습니다.</p>
+</section>
+
+<section id="backup">
+  <h2><span class="no">11</span>백업과 복구</h2>
+  <h3>매일 새벽 일어나는 일</h3>
+  <div class="flow"><span>자료 전체 복사</span><i>→</i><span>빈 곳에 되살려 건수 · 장부 검증</span><i>→</i><span>암호화</span><i>→</i><span>비공개 저장소에 90일 보관</span></div>
+  <p>검증에 실패하면 그날 백업은 실패로 표시되고 메일이 옵니다. "백업은 있는데 열어 보니 못 쓰는" 상황을 막기 위해서입니다.</p>
+  <h3>복구할 때</h3>
+  <div class="flow"><span>새 자료 저장소를 만듦</span><i>→</i><span>백업 파일 + 암호로 되살림</span><i>→</i><span>사이트가 새 저장소를 보도록 연결 변경</span></div>
+  <ul>
+    <li>운영 중인 자료를 덮어쓰지 않고 <b>새 곳에</b> 되살립니다. 복구가 잘못되어도 원래 것이 남습니다.</li>
+    <li>계정도 함께 되살아나므로, 사용자는 쓰던 아이디와 비밀번호로 그대로 로그인합니다.</li>
+    <li>복구에는 <b>백업 파일, 백업 암호, 회사 GitHub 계정, 새 자료 저장소</b>가 필요합니다. 암호만으로는 안 됩니다.</li>
+    <li>엑셀로 내보낸 "전체 자료"는 사람이 보는 사본입니다. 그것으로는 시스템을 되살릴 수 없습니다.</li>
+  </ul>
+</section>
+
+<section id="depend">
+  <h2><span class="no">12</span>회사 밖에 기대는 것</h2>
+  <table>
+    <tr><th>기대는 곳</th><th>멈추면</th><th>대비</th></tr>
+    <tr><td>GitHub (화면)</td><td>사이트가 열리지 않음. 자료는 안전</td><td>복구되면 그대로 사용. 화면 파일은 다른 곳에도 올릴 수 있음</td></tr>
+    <tr><td>Supabase (자료)</td><td>로그인과 모든 기능이 멈춤</td><td>복구를 기다리거나, 백업으로 새 저장소에 되살림</td></tr>
+    <tr><td>Supabase 무료 요금제</td><td>7일 동안 접속이 없으면 일시정지됨</td><td>3일마다 자동으로 신호를 보내 방지. 정지되어도 버튼 하나로 재개(자료 유지)</td></tr>
+    <tr><td>GitHub 무료 한도</td><td>백업 보관 용량이 차면 백업이 멈춤</td><td>실패 메일로 알 수 있음. 보관 기간을 줄이면 해결</td></tr>
+    <tr><td>회사 계정</td><td>로그인 수단을 잃으면 관리 · 복구를 할 수 없음</td><td>2단계 인증 수단과 복구 코드를 회사가 보관</td></tr>
+    <tr><td>인터넷</td><td>사용 불가</td><td>—</td></tr>
+  </table>
+  <p>자료는 회사 밖 클라우드에 저장됩니다. 그래서 환자정보처럼 외부에 두면 안 되는 자료는 넣지 않는 것이 이 구조의 전제입니다.</p>
+</section>
+
+<section id="duty">
+  <h2><span class="no">13</span>책임 구분</h2>
+  <table>
+    <tr><th>누구</th><th>맡는 일</th></tr>
+    <tr><td>모든 사용자</td><td>본인 계정으로만 사용, 환자정보 입력 금지, 공용 PC에서 로그아웃, 입출고를 그때그때 기록</td></tr>
+    <tr><td>사이트 관리자</td><td>가입 승인과 퇴사자 처리, 보관위치 · 분류 관리, 제품 정리, DB 갱신, 백업 확인 (<a href="admin-guide.html">관리자 매뉴얼</a>)</td></tr>
+    <tr><td>회사 계정 책임자</td><td>GitHub · Supabase 계정과 백업 암호의 보관과 인계, 2단계 인증 유지</td></tr>
+    <tr><td>개발 담당자</td><td>기능 추가와 수정, 오류 대응, 복구 지원 (저장소의 <code>docs/HANDOVER.md</code>)</td></tr>
+  </table>
+</section>
+
+<section id="words">
+  <h2><span class="no">14</span>용어 풀이</h2>
+  <table>
+    <tr><th>용어</th><th>뜻</th></tr>
+    <tr><td>GitHub</td><td>프로그램 파일을 보관하는 서비스. 보관한 파일을 웹사이트로 보여 주는 기능이 있어 화면을 여기에 올렸습니다</td></tr>
+    <tr><td>저장소</td><td>GitHub 안의 폴더 하나. 누구나 볼 수 있는 공개와, 허락된 사람만 보는 비공개가 있습니다</td></tr>
+    <tr><td>Supabase</td><td>자료 보관함(DB)과 로그인 기능을 빌려주는 클라우드 서비스</td></tr>
+    <tr><td>DB</td><td>자료를 표 형태로 보관하는 곳</td></tr>
+    <tr><td>DB 갱신</td><td>새 기능에 맞게 DB의 구조와 규칙을 최신으로 맞추는 일. 자료는 그대로 유지됩니다</td></tr>
+    <tr><td>백업 · 복원</td><td>자료를 통째로 복사해 두는 일 · 그 사본으로 되살리는 일</td></tr>
+    <tr><td>암호화</td><td>암호를 아는 사람만 열 수 있게 파일을 잠그는 것</td></tr>
+    <tr><td>2단계 인증</td><td>비밀번호에 더해 휴대폰 앱의 숫자 등 한 가지를 더 확인하는 로그인 방식</td></tr>
+    <tr><td>Lot</td><td>제조사가 같은 조건으로 만든 묶음에 붙이는 번호</td></tr>
+    <tr><td>FEFO</td><td>유효기간이 빠른 것부터 먼저 쓰는 원칙</td></tr>
+    <tr><td>장부 대조</td><td>기록을 처음부터 다시 더해 지금의 수량과 같은지 검사하는 기능</td></tr>
+  </table>
+</section>
+</main>
+</div>
+<footer>UGENECELL 재고관리 시스템 · 구조와 보안 안내 · <a href="guide.html">사용 방법</a> · <a href="admin-guide.html">관리자 매뉴얼</a></footer>
+</body>
+</html>

@@ -1,0 +1,37 @@
+# 자동 테스트: main 에 올리거나 PR 을 열면 시나리오 테스트 전체를 실행한다.
+# - 실패하면 이 작업이 빨간색으로 표시되고, 올린 사람에게 GitHub 가 메일로 알린다.
+# - 주의: 사이트(GitHub Pages)는 이 결과와 상관없이 올리는 즉시 반영된다. 실패 메일을 받으면 바로 고쳐서 다시 올릴 것.
+#   (올리기 전에 로컬에서 npm test 를 돌리는 것이 원칙. 이 작업은 그것을 잊었을 때의 안전망)
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      # 사이트 파일이나 schema.sql 을 고치고 버전 파일을 함께 커밋하지 않으면 "새 버전" · "DB 갱신 필요" 알림이 동작하지 않는다
+      - name: Check version stamp
+        run: |
+          node -e "import('./tools/stamp.mjs').then((m) => { const r = m.check(); if (r.length) { console.error('::error::' + r.join(' / ') + ' -> 로컬에서 npm test (또는 npm run stamp) 를 실행하고 version.json, js/version.js, supabase/schema.sql 을 함께 커밋하세요.'); process.exit(1); } console.log('버전 파일이 현재 내용과 일치합니다.'); })"
+      - name: Run tests
+        run: node --test tests/*.test.mjs

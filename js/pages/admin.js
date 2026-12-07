@@ -348,6 +348,7 @@ async function system(el) {
       <tr><th>DB</th><td>버전 ${db} <span class="muted">(사이트가 필요로 하는 버전 ${SCHEMA_VERSION})</span>
         ${isDemo ? '<span class="badge gray">체험 모드: 자동 갱신</span>' : dbOk ? '<span class="badge green">일치</span>' : db < SCHEMA_VERSION ? '<span class="badge orange">갱신 필요</span>' : '<span class="badge gray">DB가 더 최신 — 사이트를 새로고침하세요</span>'}</td></tr>
     </tbody></table>
+    <p class="hint">문서: <a href="admin-guide.html" target="_blank" rel="noopener">관리자 매뉴얼</a> (정기 점검 · DB 갱신 · 백업 확인 · 문제 해결) · <a href="overview.html" target="_blank" rel="noopener">구조 · 보안 안내</a> (비개발자용 모식도)</p>
     <h3 style="margin-top:28px">DB 갱신 (schema.sql 다시 실행)</h3>
     <p class="hint">사이트에 새 기능이 올라온 뒤 화면 위에 "DB 갱신이 필요합니다"가 뜨면 아래 순서로 합니다. 여러 번 실행해도 자료는 그대로 유지됩니다.</p>
     <ol class="steps">

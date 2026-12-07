@@ -6,6 +6,8 @@
 - **DB + 로그인**: Supabase (무료 플랜)
 - 설치할 프로그램이나 빌드 과정이 없습니다. 파일을 그대로 올리면 됩니다.
 
+**문서**: 사용자 [`guide.html`](guide.html) · 관리자 [`admin-guide.html`](admin-guide.html) · 구조와 보안 [`overview.html`](overview.html) · 개발자 인수인계 [`docs/HANDOVER.md`](docs/HANDOVER.md). `main` 에 올리면 테스트가 자동으로 실행됩니다(Actions 의 `Tests`).
+
 ## 주요 기능
 
 | 메뉴 | 내용 |
@@ -230,6 +232,11 @@ js/actions.js         출고/이동/소분/상태변경/실사/폐기, 제품 �
 js/pages/*.js         각 메뉴 화면
 supabase/schema.sql   DB 테이블, 권한, 함수 (Supabase SQL Editor에서 실행)
 tests/                시나리오 테스트 (npm test), 동시성 테스트 (npm run test:concurrency)
+tools/stamp.mjs       버전 도장 (npm test 앞에 자동 실행)
+docs/HANDOVER.md      개발자 인수인계 문서
+admin-guide.html      관리자 매뉴얼 (비개발자용)
+overview.html         구조 · 보안 안내 (비개발자용 모식도)
+.github/workflows/    test.yml (올릴 때 자동 테스트), keepalive.yml (일시정지 방지)
 package.json          테스트 실행용 (웹앱 배포에는 필요 없음)
 ```
 

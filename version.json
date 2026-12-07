@@ -1,8 +1,9 @@
 {
- "app": "efe1904831",
+ "app": "b420e1cb3c",
  "schema": 6,
  "schemaHash": "4dfa68a9366d4b00",
  "files": [
+  "admin-guide.html",
   "css/style.css",
   "guide.html",
   "index.html",
@@ -30,6 +31,7 @@
   "js/ui.js",
   "js/version-check.js",
   "js/xlsx.js",
+  "overview.html",
   "js/version.js"
  ]
 }

@@ -22,7 +22,8 @@ export function schemaHash() {
     .filter((l) => l && !l.startsWith('--') && !VERSION_LINE.test(l)).join('\n')).slice(0, 16);
 }
 export const schemaVersion = () => Number(raw('supabase/schema.sql').match(VERSION_LINE)?.[2] ?? NaN);
-export const siteFiles = () => ['index.html', 'guide.html', ...walk('js'), ...walk('css')].filter((f) => f !== 'js/version.js').sort();
+const PAGES = ['index.html', 'guide.html', 'admin-guide.html', 'overview.html'];   // 사이트의 HTML 페이지 (새로 만들면 여기에 추가)
+export const siteFiles = () => [...PAGES.filter((f) => existsSync(join(ROOT, f))), ...walk('js'), ...walk('css')].filter((f) => f !== 'js/version.js').sort();
 export const appHash = () => sha(siteFiles().map((f) => `${f}\n${text(f)}`).join('\n')).slice(0, 10);
 
 const versionJs = (app, schema) => `// tools/stamp.mjs 가 만드는 파일 (직접 고치지 않음)
