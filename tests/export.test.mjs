@@ -214,8 +214,70 @@ test('엑셀 미리보기: 단위 "box > 10 pkg" 환산 표시, 개수 없음·�
     row({ cat_no: 'N1', name: 'New', unit: 'case > 10 ea', qty: '1' }),
   ].map((r, i) => ({ ...r, _row: i + 2 })), products);
   assert.equal(res[0].plan, '기존 제품에 추가 · 4 pkg = 0.4 box (1 box = 10 pkg)');
-  assert.match(res[1].errs.join(), /기본 단위는 "box"/);
+  assert.match(res[1].errs.join(), /등록된 기본 단위 "box", 이 행 "pkg"/);
   assert.match(res[2].errs.join(), /개수 필요/);
   assert.match(res[3].errs.join(), /행마다 다름 \(5행 case > 12 ea, 6행 case > 10 ea\)/);
   assert.equal(res[4].errs.length, 1);
+});
+
+test('엑셀 미리보기: 같은 제품의 단위가 섞이면 묶어서 알려 주고, "단위 맞추기"로 그 자리에서 고침', async () => {
+  const { checkImport, applyUnitFix } = await import('../js/pages/excel.js');
+  const products = [{ company: 'K', name: 'Kit', cat_no: 'K1', unit: 'box' }, { company: 'S', name: 'Small', cat_no: 'S1', unit: 'pkg' }];
+  const row = (o) => ({ category: '소모품', subcategory: '', name: 'Kit', company: 'K', cat_no: 'K1', qty: '1', location: '선반', lot_no: '', expiry_date: '', status: '', min_stock: '', ...o });
+  const rows = [
+    row({ cat_no: 'N1', name: 'New', unit: 'pkg', qty: '20' }),        // 2행: 새 제품, 한 사람은 pkg
+    row({ cat_no: 'N1', name: 'New', unit: 'box', qty: '3' }),         // 3행: 다른 사람은 box
+    row({ cat_no: 'N1', name: 'New', unit: 'BOX > 10 pkg', qty: '4' }),// 4행: 개수를 적은 행 (입력칸에 미리 채움)
+    row({ unit: 'pkg', qty: '7' }),                                    // 5행: 등록된 제품(box)인데 pkg
+    row({ unit: 'box', qty: '2' }),                                    // 6행: 정상
+    row({ cat_no: 'S1', name: 'Small', company: 'S', unit: 'box', qty: '3' }),            // 7행: 등록 단위(pkg)보다 큰 포장
+    row({ cat_no: 'S1', name: 'Small', company: 'S', unit: 'box > 5 bag', qty: '3' }),    // 8행: 큰 포장의 하위 단위 → 환산 불가
+    row({ cat_no: 'O1', name: 'Other', unit: 'ea' }),                  // 9행: 무관
+  ].map((r, i) => ({ ...r, _row: i + 2 }));
+  const { checked, conflicts } = checkImport(rows, products);
+  assert.equal(conflicts.length, 3);
+  const [cNew, cKit, cSmall] = conflicts;
+  // 새 제품: 위에 적힌 행이 우연히 기준이 되지 않도록 그 제품의 행 모두 오류, 상대 행 번호를 알려 줌
+  assert.deepEqual([cNew.registered, cNew.base, cNew.units, cNew.rows.map((x) => x.row)], [false, null, ['pkg', 'box'], [2, 3, 4]]);
+  for (const i of [0, 1, 2]) assert.match(checked[i].errs.join(), /단위가 행마다 다름 \(pkg 2행, box 3·4행\)/);
+  assert.deepEqual(cNew.hints, [{ base: 'BOX', unit: 'pkg', n: 10 }]);
+  // 등록된 제품: 등록된 단위가 기준 → 다르게 적은 행만 오류
+  assert.deepEqual([cKit.registered, cKit.base, cKit.rows.map((x) => x.row)], [true, 'box', [5]]);
+  assert.match(checked[3].errs.join(), /등록된 기본 단위 "box", 이 행 "pkg"/);
+  assert.equal(checked[4].errs.length, 0);
+  assert.deepEqual(cSmall.rows.map((x) => x.row), [7, 8]);
+  assert.equal(checked[7].errs.length, 0);
+
+  // 맞추기: 새 제품은 box 를 기본으로 1 box = 10 pkg, 등록된 Kit 도 1 box = 10 pkg, Small 은 1 box = 12 pkg (box 가 더 큼 → 수량 환산)
+  let fixed = applyUnitFix(rows, cNew, { base: 'box', rel: { pkg: { n: 10 } } });
+  fixed = applyUnitFix(fixed, cKit, { base: 'box', rel: { pkg: { n: 10 } } });
+  fixed = applyUnitFix(fixed, cSmall, { base: 'pkg', rel: { box: { n: 12, big: true } } });
+  assert.deepEqual(fixed.map((r) => [r.unit, r.qty]), [['box > 10 pkg', '20'], ['box', '3'], ['BOX > 10 pkg', '4'], ['box > 10 pkg', '7'], ['box', '2'], ['pkg', '36'], ['box > 5 bag', '3'], ['ea', '1']]);
+  assert.deepEqual(fixed[0]._orig, { unit: 'pkg', qty: '20' });
+  assert.deepEqual(fixed[5]._orig, { unit: 'box', qty: '3' });
+  assert.equal(rows[0].unit, 'pkg');   // 원본 행은 그대로
+  const after = checkImport(fixed, products);
+  assert.deepEqual(after.conflicts.map((c) => c.rows.map((x) => x.row)), [[8]]);   // 환산할 수 없는 행만 남음
+  assert.equal(after.checked[0].plan, '새 제품 · 20 pkg = 2 box (1 box = 10 pkg)');
+  assert.equal(after.checked[1].plan, '2행의 새 제품에 추가');
+  assert.equal(after.checked[3].plan, '기존 제품에 추가 · 7 pkg = 0.7 box (1 box = 10 pkg)');
+  assert.equal(after.checked[5].plan, '기존 제품에 추가');
+  assert.equal(after.checked.filter((c) => c.errs.length).length, 1);
+});
+
+test('오류 행 엑셀: 사유와 함께 받아 고친 뒤 그대로 다시 올릴 수 있는 형식 (맑은 고딕, 원래 적은 값)', async () => {
+  const { downloadErrorRows, headerKey } = await import('../js/pages/excel.js');
+  const r = { category: '소모품', subcategory: '', name: 'New', company: 'K', cat_no: '00123', unit: 'box > 10 pkg', qty: '20', lot_no: '0045', expiry_date: 'INVALID:2026-13', status: '', location: '선반',
+    spec: '', cas_no: '', hazard: '', description: '', min_stock: '', note: '', gtin: '', _row: 7, _orig: { unit: 'pkg', qty: '20' } };
+  await downloadErrorRows([{ r, message: '유효기간 형식(YYYY-MM-DD)' }]);
+  const wb = await open('일괄등록_오류행');
+  const ws = wb.worksheets[0];
+  const head = ws.getRow(1).values.slice(1);
+  assert.deepEqual(head.slice(0, 2), ['원본 행', '오류 사유']);
+  assert.ok(head.filter((h) => headerKey(h)).length >= 15, '양식과 같은 제목이라 그대로 다시 읽힘');
+  assert.equal(headerKey('원본 행'), null); assert.equal(headerKey('오류 사유'), null);
+  const cell = (key) => ws.getRow(2).getCell(head.findIndex((h) => headerKey(h) === key) + 1).value;
+  assert.deepEqual([ws.getCell('A2').value, ws.getCell('B2').value], [7, '유효기간 형식(YYYY-MM-DD)']);
+  assert.deepEqual([cell('unit'), cell('qty'), cell('cat_no'), cell('lot_no'), cell('expiry_date')], ['pkg', 20, '00123', '0045', '2026-13']);
+  assert.deepEqual(fonts(wb), ['맑은 고딕']);
 });

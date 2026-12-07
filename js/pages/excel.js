@@ -104,7 +104,8 @@ export async function downloadTemplate() {
     ['Cat# (선택)', '회사+Cat# 조합으로 같은 제품을 구분합니다. Cat#가 다르면 이름이 같아도 다른 제품. 시료는 내부코드'],
     ['Cat# 비울 때', '회사+제품명(대소문자·띄어쓰기 무시)이 같은 제품이 있으면 그 제품에 추가, 없으면 NC- 자동 코드로 새 제품. 같은 이름의 제품이 Cat#별로 여러 개면 오류이니 Cat#를 적으세요. 나중에 Cat#를 알게 되면 앱의 제품 메뉴에서 고치면 됩니다'],
     ['Lot·유효기간', '모르면 비워 두세요. Lot 없는 재고로 등록되고, 이후 입고부터 Lot을 넣어 관리하면 됩니다'],
-    ['단위 (필수)', '병, kit, box, rack, tube 등. 최소재고의 기준 단위'],
+    ['단위 (필수)', '병, kit, box, rack, tube 등. 최소재고의 기준 단위. 그 제품의 가장 큰 포장 단위(예: box)로 적고, 여러 사람이 나눠 적을 때도 같은 제품은 같은 단위로 적으세요. 이미 있는 제품은 "등록된 제품" 시트의 단위를 따릅니다'],
+    ['단위가 섞였을 때', '같은 제품을 한 사람은 box, 다른 사람은 pkg로 적으면 올릴 때 "단위가 섞인 제품"으로 묶여 표시됩니다. 미리보기의 "단위 맞추기"에서 기본 단위와 "1 box = 몇 pkg"만 넣으면 그 자리에서 맞춰집니다'],
     ['하위 단위로 넣기', '단위를 "box > 10 pkg"처럼 적으면(1 box = 10 pkg) 수량은 pkg 개수로 들어갑니다. 재고 현황에는 pkg로 보이고, 총 재고·최소재고는 box로 환산됩니다(4 pkg = 0.4 box). 맨 앞 단위(box)가 제품의 기본 단위이며, 이미 있는 제품은 기본 단위와 같아야 합니다. 여러 단계도 가능: box > 10 pkg > 5 tube'],
     ['수량 (필수)', '입고 수량. 0이면 제품만 등록'],
     ['유효기간', 'YYYY-MM-DD (YYYY-MM 이면 그 달 말일로 처리)'],
@@ -134,6 +135,25 @@ const COLUMNS = [
 const ALIASES = { 'cat no': 'cat_no', 'cat.no': 'cat_no', 'catalog': 'cat_no', '카탈로그번호': 'cat_no', '제조사': 'company', '품명': 'name',
   'lot no': 'lot_no', 'lot번호': 'lot_no', '유효기한': 'expiry_date', '사용기한': 'expiry_date', '위치': 'location', '상태': 'status',
   'description': 'description', 'cas no': 'cas_no', 'cas no.': 'cas_no', '규격': 'spec', '농도': 'spec' };
+
+// 등록되지 않은 행만 엑셀로: 앞의 두 열(원본 행·오류 사유)을 보고 고친 뒤 그대로 다시 올릴 수 있는 파일
+// (제목은 양식과 같아 그대로 읽히고, 앞의 두 열은 올릴 때 무시됨). 단위를 맞췄던 행도 원래 적은 값으로 내보냄.
+export async function downloadErrorRows(items) {
+  const ExcelJS = await loadExcelJS();
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'UGENECELL 재고관리';
+  const cols = [['원본 행', '_row', 8], ['오류 사유', '_err', 60], ...COLUMNS.map(([label, key, req]) => [headerText(label, req), key, key === 'name' ? 34 : key === 'location' ? 30 : 14])];
+  const num = (v) => (v !== '' && v !== null && v !== undefined && !isNaN(Number(v)) ? Number(v) : v);
+  const ws = simpleSheet(wb, '오류 행', cols, items.map(({ r, message }) => ({
+    ...r, ...(r._orig || {}), _err: message, expiry_date: String(r.expiry_date ?? '').replace(/^INVALID:/, ''),
+    qty: num(r._orig?.qty ?? r.qty), min_stock: num(r.min_stock),
+  })), { color: REQUIRED, required: [1, 2] });
+  ws.views = [{ state: 'frozen', ySplit: 1, xSplit: 2 }];
+  for (const k of ['gtin', 'cat_no', 'lot_no']) ws.getColumn(cols.findIndex(([, key]) => key === k) + 1).numFmt = '@';
+  for (let r = 2; r <= ws.rowCount; r++) ws.getCell(r, 2).alignment = { wrapText: true, vertical: 'top' };
+  applyFont(ws);
+  await saveWorkbook(wb, '일괄등록_오류행.xlsx');
+}
 
 export function headerKey(h) {
   const s = String(h || '').replace(/\(필수\)|\*/g, '').trim();
@@ -194,8 +214,16 @@ export function parseUnit(s) {
 // 위에서부터 차례로 보며, 앞 행이 새로 만들 제품도 뒤 행 판단에 반영한다.
 //   Cat# 있음 → 회사 + Cat# 가 같으면 같은 제품 (Cat# 가 다르면 이름이 같아도 다른 제품)
 //   Cat# 없음 → 회사 + 제품명이 같은 제품이 1개면 그 제품, 0개면 새 제품(NC- 자동 코드), 2개 이상이면 오류
-//   단위 → 맨 앞 단위가 제품의 기본 단위와 달라야 하면 오류, 같은 제품·같은 하위 단위를 행마다 다른 개수로 적으면 그 행들 모두 오류
-export function planImport(rows, products) {
+//   단위 → 한 제품의 행들은 맨 앞 단위(기본 단위)가 같아야 한다. 섞여 있으면 conflicts 로 묶어 돌려주고
+//          (화면의 "단위 맞추기"에서 해결), 같은 하위 단위를 행마다 다른 개수로 적으면 그 행들 모두 오류.
+// 반환: { checked: [{ r, errs, plan, warn }], conflicts: [{ name, company, cat_no, registered, base, units, rows, hints }] }
+const lc = (s) => String(s ?? '').trim().toLowerCase();
+const rowList = (list) => {   // "box 5·9행, pkg 212행" (단위별 행 번호, 많으면 줄임)
+  const by = new Map();
+  for (const x of list) by.set(lc(x.u.base), [...(by.get(lc(x.u.base)) ?? []), x]);
+  return [...by.values()].map((g) => `${g[0].u.base} ${g.slice(0, 5).map((x) => x.r._row).join('·')}행${g.length > 5 ? ` 외 ${g.length - 5}행` : ''}`).join(', ');
+};
+export function checkImport(rows, products) {
   const known = products.map((p) => ({ company: p.company, name: p.name, cat_no: p.cat_no, unit: p.unit }));
   const label = (p) => (p.row ? `${p.row}행의 새 제품${p.cat_no ? ` Cat# ${p.cat_no}` : ''}` : `Cat# ${p.cat_no}`);
   const out = rows.map((r) => {
@@ -224,15 +252,37 @@ export function planImport(rows, products) {
         plan = '새 제품 (자동 코드)';
         known.push(prod = { company, name: r.name, cat_no: '', auto: true, unit: u.base, row: r._row });
       }
-      if (prod && prod.unit.toLowerCase() !== u.base.toLowerCase()) {
-        errs.push(`이 제품의 기본 단위는 "${prod.unit}": 단위를 "${prod.unit}"로 적거나, 하위 단위면 "${prod.unit} > 개수 ${u.unit}"처럼 적으세요`);
-      } else if (u.factor !== 1) {
-        const q = Number(r.qty || 0);
-        plan += ` · ${fmtQty(q)} ${u.unit} = ${fmtQty(Math.round((q / u.factor) * 1000) / 1000)} ${prod.unit} (1 ${prod.unit} = ${fmtQty(u.factor)} ${u.unit})`;
-      }
     }
     return { r, errs, plan, warn, prod, u };
   });
+
+  // 한 제품에 기본 단위가 섞임 (예: 한 사람은 box, 다른 사람은 pkg)
+  //  - 이미 등록된 제품: 등록된 단위가 기준이므로 다르게 적은 행만 오류
+  //  - 이 파일에서 새로 만드는 제품: 어느 쪽이 기준인지 정해지지 않았으므로 그 제품의 행 모두 오류 (위에 적힌 행이 우연히 기준이 되지 않도록)
+  const byProd = new Map();
+  for (const x of out) if (!x.errs.length && x.prod) byProd.set(x.prod, [...(byProd.get(x.prod) ?? []), x]);
+  const conflicts = [];
+  for (const [prod, list] of byProd) {
+    const registered = !prod.row;
+    const units = registered ? [prod.unit] : [];
+    for (const x of list) if (!units.some((b) => lc(b) === lc(x.u.base))) units.push(x.u.base);
+    if (units.length < 2) continue;
+    const hit = registered ? list.filter((x) => lc(x.u.base) !== lc(prod.unit)) : list;
+    // 같은 파일에 "box > 10 pkg"처럼 적힌 행이 있으면 그 개수를 입력칸에 미리 채움
+    const hints = list.filter((x) => x.u.factor !== 1 && String(x.r.unit).split('>').length === 2).map((x) => ({ base: x.u.base, unit: x.u.unit, n: x.u.factor }));
+    conflicts.push({ name: prod.name, company: prod.company, cat_no: prod.cat_no, registered, base: registered ? prod.unit : null, units, hints,
+      summary: rowList(hit), rows: hit.map((x) => ({ row: x.r._row, unit: x.r.unit, base: x.u.base })) });
+    for (const x of hit) {
+      x.errs.push(registered
+        ? `단위가 등록된 제품과 다름 (등록된 기본 단위 "${prod.unit}", 이 행 "${x.u.base}"): "단위 맞추기"에서 1 ${prod.unit}가 몇 ${x.u.base}인지 넣거나, 단위를 "${prod.unit} > 개수 ${x.u.base}"처럼 적으세요`
+        : `같은 제품의 단위가 행마다 다름 (${rowList(list)}): "단위 맞추기"에서 기본 단위를 정하거나, 작은 단위 쪽을 "큰 단위 > 개수 작은 단위"처럼 적으세요`);
+    }
+  }
+  for (const x of out) {
+    if (x.errs.length || !x.prod || x.u.factor === 1) continue;
+    const q = Number(x.r.qty || 0);
+    x.plan += ` · ${fmtQty(q)} ${x.u.unit} = ${fmtQty(Math.round((q / x.u.factor) * 1000) / 1000)} ${x.prod.unit} (1 ${x.prod.unit} = ${fmtQty(x.u.factor)} ${x.u.unit})`;
+  }
   // 같은 제품·같은 하위 단위인데 행마다 개수가 다르면 어느 쪽이 맞는지 알 수 없으므로 그 행들 모두 오류
   const groups = new Map();
   for (const x of out) {
@@ -246,9 +296,31 @@ export function planImport(rows, products) {
     const factors = [...new Set(list.map((x) => x.u.factor))];
     if (factors.length < 2) continue;
     const rowsTxt = list.map((x) => `${x.r._row}행 ${x.r.unit}`).join(', ');
-    for (const x of list) { x.errs.push(`같은 제품의 하위 단위 개수가 행마다 다름 (${rowsTxt}): 하나로 맞추세요`); x.plan = ''; }
+    for (const x of list) x.errs.push(`같은 제품의 하위 단위 개수가 행마다 다름 (${rowsTxt}): 하나로 맞추세요`);
   }
-  return out.map(({ r, errs, plan, warn }) => ({ r, errs, plan: errs.length ? '' : plan, warn: errs.length ? '' : warn }));
+  return { conflicts, checked: out.map(({ r, errs, plan, warn }) => ({ r, errs, plan: errs.length ? '' : plan, warn: errs.length ? '' : warn })) };
+}
+export const planImport = (rows, products) => checkImport(rows, products).checked;
+
+// "단위 맞추기": 단위가 섞인 제품의 행들을 기본 단위(base) 기준으로 고친 새 행 목록을 돌려줌 (원래 값은 _orig 에 보관)
+//   rel[단위] = { n, big }
+//     big 아님: 1 base = n 단위 (단위가 더 작음) → 단위를 "base > n 단위"로 (수량 그대로, 하위 단위 재고로 입고)
+//     big:      1 단위 = n base (단위가 더 큼)   → 수량 × n, 단위는 base  (등록된 제품의 기본 단위가 더 작을 때)
+export function applyUnitFix(rows, conflict, { base, rel }) {
+  const targets = new Set(conflict.rows.map((x) => x.row));
+  return rows.map((r) => {
+    if (!targets.has(r._row)) return r;
+    const parts = String(r.unit).split('>').map((s) => s.trim());
+    if (lc(parts[0]) === lc(base)) return r;
+    const c = rel[lc(parts[0])];
+    if (!c || !(Number(c.n) > 0)) return r;
+    const _orig = r._orig ?? { unit: r.unit, qty: r.qty };
+    if (c.big) {
+      if (parts.length > 1) return r;   // 더 큰 단위의 하위 단위는 환산할 수 없음 → 오류로 남겨 엑셀에서 고치게 함
+      return { ...r, unit: base, qty: String(Math.round(Number(r.qty) * Number(c.n) * 1000) / 1000), _orig };
+    }
+    return { ...r, unit: [base, `${Number(c.n)} ${parts[0]}`, ...parts.slice(1)].join(' > '), _orig };
+  });
 }
 
 export async function render(root) {
@@ -261,6 +333,7 @@ export async function render(root) {
           <li>필수: <b>분류, 제품명, 회사, 단위, 수량</b>. 수량이 0이면 제품만 등록합니다. Lot·유효기간은 몰라도 비워 두면 됩니다.</li>
           <li>보관위치는 <code>냉동고 -20℃ &gt; 1칸</code>처럼 <code>&gt;</code>로 구분합니다. 없는 위치는 자동으로 만들어집니다.</li>
           <li>낱개(하위 단위)로 넣으려면 단위를 <code>box &gt; 10 pkg</code>처럼(1 box = 10 pkg) 적고, 수량은 pkg 개수로 적습니다.</li>
+          <li>단위는 그 제품의 <b>가장 큰 포장 단위</b>로 적습니다. 같은 제품의 단위가 행마다 다르면(box / pkg) 미리보기 위쪽 <b>단위 맞추기</b>에서 바로 맞출 수 있습니다.</li>
           <li>같은 회사 + Cat# 제품이 이미 있으면 기존 제품에 입고만 추가합니다. Cat#가 다르면 이름이 같아도 다른 제품입니다.</li>
           <li><b>Cat#를 비우면</b> 회사 + 제품명(대소문자·띄어쓰기 무시)이 같은 제품에 추가하고, 없으면 <code>NC-</code> 자동 코드로 새 제품을 만듭니다. 등록 전 미리보기의 "처리" 칸에서 확인하세요.</li>
         </ol>
@@ -315,36 +388,105 @@ export async function render(root) {
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); handleFile(e.dataTransfer.files[0]); });
 
+  let onlyErr = false;   // "오류만 보기" (단위를 맞춰 다시 그려도 유지)
+  // 단위 맞추기 입력칸: 기본 단위(base)가 아닌 단위마다 "1 box = [ ] pkg"
+  //  - 새 제품: 가장 큰 단위를 기본으로 고르게 하므로 항상 "1 기본 = n 단위"
+  //  - 등록된 제품: 기본 단위를 바꿀 수 없으므로, 적힌 단위가 더 클 때는 왼쪽을 그 단위로 바꿔 "1 단위 = n 기본"
+  const relsHtml = (c, base) => c.units.map((x, j) => {
+    if (lc(x) === lc(base)) return '';
+    const hint = c.hints.find((h) => lc(h.base) === lc(base) && lc(h.unit) === lc(x))?.n ?? '';
+    const left = c.registered ? `<select name="big${j}" aria-label="더 큰 단위"><option value="">${esc(base)}</option><option value="1">${esc(x)}</option></select>` : `<b>${esc(base)}</b>`;
+    return `<label class="unit-rel">1 ${left} = <input type="number" name="n${j}" min="0" step="any" required value="${esc(hint)}" aria-label="개수"> <b data-other="${j}">${esc(x)}</b></label>`;
+  }).join('');
+
   const preview = (rows, name, products) => {
-    const checked = planImport(rows, products);
+    const { checked, conflicts } = checkImport(rows, products);
     const bad = checked.filter((c) => c.errs.length).length;
     const good = rows.length - bad;
+    const fixed = rows.filter((r) => r._orig).length;
+    const cfRows = conflicts.reduce((n, c) => n + c.rows.length, 0);
+    const errItems = () => checked.filter((c) => c.errs.length).map(({ r, errs }) => ({ r, message: errs.join(', ') }));
     $('#x-preview').innerHTML = `
       <div class="row-between"><h3>${esc(name)} · ${rows.length}행 ${bad ? `<span class="badge red">오류 ${bad}행</span>` : '<span class="badge green">오류 없음</span>'}</h3>
         <button class="btn primary" id="x-import" ${!good ? 'disabled' : ''}>${bad ? `오류 ${bad}행 빼고 ${good}행 등록` : `${good}행 등록`}</button></div>
-      ${bad ? '<p class="hint">빨간 행은 등록되지 않습니다. 나머지를 먼저 등록하고, 오류 행은 엑셀에서 고친 뒤 그 행만 다시 올리면 됩니다.</p>' : ''}
-      <div class="table-wrap tall"><table class="table compact">
+      ${conflicts.length ? `<div class="unit-fix">
+        <div><b>단위가 섞인 제품 ${conflicts.length}개 (${cfRows}행)</b> — 같은 제품을 서로 다른 단위로 적었습니다. 여기서 맞추면 엑셀을 고치지 않아도 됩니다.</div>
+        ${conflicts.map((c, i) => `<form class="unit-fix-item" data-cf="${i}">
+          <div><b>${esc(c.name)}</b> <span class="muted">${esc(c.company)} · ${c.cat_no ? `Cat# ${esc(c.cat_no)}` : 'Cat# 없음'}</span>
+            ${c.registered ? `<span class="badge blue">등록된 제품 · 기본 단위 ${esc(c.base)}</span>` : '<span class="badge gray">이 파일의 새 제품</span>'}</div>
+          <div class="small muted">${c.registered ? '다르게 적힌 행' : '적힌 단위'}: ${esc(c.summary)}</div>
+          <div class="unit-fix-row">
+            ${c.registered ? '' : `<label class="unit-rel">기본 단위(가장 큰 포장) <select name="base" required><option value="">고르세요</option>${c.units.map((x) => `<option ${lc(x) === lc(c.hints[0]?.base) ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`}
+            <span data-rels>${c.registered ? relsHtml(c, c.base) : c.hints[0] ? relsHtml(c, c.units.find((x) => lc(x) === lc(c.hints[0].base))) : ''}</span>
+            <button class="btn sm primary">적용</button>
+          </div>
+          ${c.registered ? '<div class="small muted">적힌 단위가 기본 단위보다 큰 포장이면 "1" 뒤의 단위를 바꾸세요. 그 행의 수량이 기본 단위로 환산됩니다.</div>' : ''}
+        </form>`).join('')}
+      </div>` : ''}
+      ${bad ? `<div class="row-between"><p class="hint">빨간 행은 등록되지 않습니다. 오류 행만 엑셀로 받아 고친 뒤, 그 파일을 그대로 다시 올리면 됩니다.</p>
+        <div class="row"><label class="check"><input type="checkbox" id="x-only-err" ${onlyErr ? 'checked' : ''}> 오류만 보기</label>
+        <button class="btn sm" id="x-err-xlsx">오류 ${bad}행 엑셀로 받기</button></div></div>` : ''}
+      ${fixed ? `<p class="hint">단위를 맞춘 행 ${fixed}개 — 단위·수량 칸에 원래 값이 함께 표시됩니다.</p>` : ''}
+      <div class="table-wrap tall"><table class="table compact ${bad && onlyErr ? 'only-err' : ''}" id="x-table">
         <thead><tr><th>행</th><th>분류</th><th>제품명</th><th>회사</th><th>Cat#</th><th class="num">수량</th><th>단위</th><th>Lot</th><th>유효기간</th><th>보관위치</th><th>처리</th></tr></thead>
         <tbody>${checked.map(({ r, errs, plan, warn }) => `<tr class="${errs.length ? 'err' : ''}">
           <td>${r._row}</td><td>${esc(r.category)}${r.subcategory ? `<div class="muted small">${esc(r.subcategory)}</div>` : ''}</td><td>${esc(r.name)}</td><td>${esc(r.company)}</td><td>${r.cat_no ? esc(r.cat_no) : '<span class="muted">(없음)</span>'}</td>
-          <td class="num">${esc(r.qty)}</td><td>${esc(r.unit)}</td><td>${esc(r.lot_no)}</td><td>${esc(r.expiry_date)}</td><td class="small">${esc(r.location)}</td>
+          <td class="num">${esc(r.qty)}${r._orig && r._orig.qty !== r.qty ? `<div class="muted small">원래 ${esc(r._orig.qty)}</div>` : ''}</td>
+          <td>${esc(r.unit)}${r._orig && r._orig.unit !== r.unit ? `<div class="muted small">원래 ${esc(r._orig.unit)}</div>` : ''}</td>
+          <td>${esc(r.lot_no)}</td><td>${esc(r.expiry_date)}</td><td class="small">${esc(r.location)}</td>
           <td class="small">${errs.length ? `<span class="low">${esc(errs.join(', '))}</span>`
             : `${plan.startsWith('기존') ? '' : '<b>'}${esc(plan)}${plan.startsWith('기존') ? '' : '</b>'}${warn ? `<div class="warn-text">⚠ ${esc(warn)}</div>` : ''}`}</td></tr>`).join('')}</tbody>
       </table></div>`;
+
+    // 단위 맞추기
+    const fix = $('#x-preview .unit-fix');
+    fix?.addEventListener('change', (e) => {
+      const form = e.target.closest('form'), c = conflicts[Number(form.dataset.cf)];
+      if (e.target.name === 'base') form.querySelector('[data-rels]').innerHTML = e.target.value ? relsHtml(c, e.target.value) : '';
+      else if (e.target.name.startsWith('big')) {   // "1 pkg = n box" 로 방향 바꿈: 오른쪽 단위 이름도 바꿔 표시
+        const j = Number(e.target.name.slice(3));
+        form.querySelector(`[data-other="${j}"]`).textContent = e.target.value ? c.base : c.units[j];
+      }
+    });
+    fix?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const form = e.target, c = conflicts[Number(form.dataset.cf)];
+      const base = c.registered ? c.base : form.elements.base.value;
+      const rel = {};
+      c.units.forEach((x, j) => { const el = form.elements[`n${j}`]; if (el) rel[lc(x)] = { n: Number(el.value), big: !!form.elements[`big${j}`]?.value }; });
+      if (Object.values(rel).some((v) => !(v.n > 0))) { toast('개수는 0보다 큰 숫자로 넣으세요.', 'error'); return; }
+      const next = applyUnitFix(rows, c, { base, rel });
+      const changed = next.filter((r, i) => r !== rows[i]).length;
+      toast(changed ? `${changed}행의 단위를 맞췄습니다.` : '바뀐 행이 없습니다. 하위 단위가 더 있는 행은 엑셀에서 고쳐 주세요.', changed ? 'ok' : 'error');
+      preview(next, name, products);
+    });
+    $('#x-only-err')?.addEventListener('change', (e) => { onlyErr = e.target.checked; $('#x-table').classList.toggle('only-err', onlyErr); });
+    $('#x-err-xlsx')?.addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      try { await downloadErrorRows(errItems()); } catch (err) { toast(err.message, 'error'); } finally { e.target.disabled = false; }
+    });
+
     $('#x-import')?.addEventListener('click', async (e) => {
-      const msg = `${good}행을 등록합니다.${bad ? ` 오류 ${bad}행은 제외됩니다.` : ''}<br><span class="muted small">등록 중 문제가 생긴 행도 건너뛰고 결과에 표시합니다.</span>`;
-      if (!await confirmBox('일괄 등록', msg)) return;
+      const msg = `${good}행을 등록합니다.${bad ? ` 오류 ${bad}행은 제외됩니다.` : ''}${conflicts.length ? `<br><b>단위가 섞인 제품 ${conflicts.length}개(${cfRows}행)가 제외됩니다.</b> 위의 "단위 맞추기"로 먼저 맞추면 함께 등록됩니다.` : ''}<br><span class="muted small">등록 중 문제가 생긴 행도 건너뛰고 결과에 표시합니다.</span>`;
+      if (!(await confirmBox('일괄등록', msg, { label: '등록' }))) return;
       e.target.disabled = true;
       try {
-        const payload = checked.filter((c) => !c.errs.length).map(({ r }) => ({ ...r, qty: Number(r.qty || 0), min_stock: r.min_stock === '' ? 0 : Number(r.min_stock), status: r.status || '미개봉', subcategory: r.subcategory || null }));
+        const payload = checked.filter((c) => !c.errs.length).map(({ r }) => { const { _orig, ...x } = r; return { ...x, qty: Number(r.qty || 0), min_stock: r.min_stock === '' ? 0 : Number(r.min_stock), status: r.status || '미개봉', subcategory: r.subcategory || null }; });
         const res = await store.api.rpc('import_rows', { rows: payload, p_skip_errors: true });
         await refreshBootstrap(); refreshAlertBadge();
         const skipped = [...checked.filter((c) => c.errs.length).map(({ r, errs }) => ({ row: r._row, message: errs.join(', ') })), ...res.errors].sort((a, b) => a.row - b.row);
         toast(`완료: ${res.ok}행 등록 (신규 제품 ${res.new_products}개, 입고 ${res.received}건)${skipped.length ? `, ${skipped.length}행 제외` : ''}`);
         if (!root.isConnected) return;   // 등록하는 사이 다른 화면으로 이동함
         $('#x-preview').innerHTML = `<p class="ok-box">✔ ${res.ok}행 등록 — 신규 제품 ${res.new_products}개, 입고 ${res.received}건. <a href="#/stock">재고 현황 보기</a></p>
-          ${skipped.length ? `<div class="warn-box"><div><b>등록되지 않은 행 ${skipped.length}개</b> — 엑셀에서 고친 뒤 이 행들만 다시 올려 주세요.
+          ${skipped.length ? `<div class="warn-box"><div><b>등록되지 않은 행 ${skipped.length}개</b> — 아래 버튼으로 이 행들만 엑셀로 받아 고친 뒤, 그 파일을 그대로 다시 올려 주세요.
+            <div><button class="btn sm" id="x-skip-xlsx">등록되지 않은 ${skipped.length}행 엑셀로 받기</button></div>
             <ul class="list small">${skipped.map((x) => `<li>${x.row}행: ${esc(x.message)}</li>`).join('')}</ul></div></div>` : ''}`;
+        $('#x-skip-xlsx')?.addEventListener('click', async (ev) => {
+          ev.target.disabled = true;
+          const byRow = new Map(rows.map((r) => [r._row, r]));
+          try { await downloadErrorRows(skipped.filter((x) => byRow.has(x.row)).map((x) => ({ r: byRow.get(x.row), message: x.message }))); }
+          catch (err) { toast(err.message, 'error'); } finally { ev.target.disabled = false; }
+        });
       } catch (err) { toast(err.message, 'error'); e.target.disabled = false; }
     });
   };
