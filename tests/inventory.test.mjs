@@ -900,3 +900,51 @@ test('관리상태: 개봉과 사용중은 "개봉(사용중)" 하나, 예전 �
   await t.rpc('consume', { p_lot: pk.lot_id, p_location: loc, p_qty: 3 });
   assert.deepEqual((await t.rpc('product_units', { p_product: kit })).map((u) => [u.unit, Number(u.factor)]), [['box', 1], ['pkg', 20]]);
 });
+
+test('보관위치 종류: 이름으로 추천(화면과 DB 가 같은 규칙), 직접 지정·없음 유지, 순서 바꾸기는 종류를 건드리지 않음', async () => {
+  const t = await setupDb();
+  const { guessLocationKind, LOCATION_KINDS, locationKind, store } = await import('../js/ui.js');
+  const expect = {
+    '냉동고 -20℃': '냉동고', '초저온 -80': '초저온', 'Deep freezer': '초저온', '냉장고 4℃': '냉장고', '냉장/냉동고 1': '냉장/냉동고', '냉장냉동고': '냉장/냉동고',
+    '서랍장 3': '서랍장', '선반 A': '선반', '시약장': '시약장', '캐비닛 2': '캐비닛', '캐비넷': '캐비닛', '튜브 랙': '랙', '박스 A': '박스', '소모품 상자': '박스',
+    '스토리지박스 81칸': '스토리지박스', 'Cryobox 3': '스토리지박스', '실험실': '공간', '준비실 B': '공간', '창고': '공간', 'Room 201': '공간',
+    'Freezer B': '냉동고', '1칸': '', '상온': '', '실험대': '',
+  };
+  for (const [name, kind] of Object.entries(expect)) {
+    assert.equal(guessLocationKind(name), kind, `화면: ${name}`);
+    assert.equal((await t.db.query('select public._guess_location_kind($1) k', [name])).rows[0].k, kind, `DB: ${name}`);
+  }
+  assert.deepEqual(LOCATION_KINDS.map(([k]) => k), (await t.db.query('select public._location_kinds() k')).rows[0].k);
+
+  const locs = async () => (await t.rpc('bootstrap')).locations;
+  const L = async (id) => (await locs()).find((l) => l.id === id);
+  // 종류 없이 만들면 이름으로 추천, 엑셀로 자동 생성되는 위치도 같음
+  const room = Number(await t.rpc('save_location', { p: { name: '실험실' } }));
+  const fz = Number(await t.rpc('save_location', { p: { name: '냉동고 -20℃', parent_id: room } }));
+  const shelf1 = Number(await t.rpc('save_location', { p: { name: '1칸', parent_id: fz } }));
+  assert.deepEqual([(await L(room)).kind, (await L(fz)).kind, (await L(shelf1)).kind], ['공간', '냉동고', '']);
+  const p = await t.product({ name: 'X', company: 'C', cat_no: 'X1' });
+  await t.rpc('import_rows', { rows: [{ category: '시약', name: 'X', company: 'C', cat_no: 'X1', unit: '병', qty: 1, location: '실험실 > 서랍장 7 > 스토리지박스 2' }] });
+  const all = await locs();
+  assert.deepEqual(['서랍장 7', '스토리지박스 2'].map((n) => all.find((l) => l.name === n).kind), ['서랍장', '스토리지박스']);
+  // 직접 지정 / 없음으로 지정 (이름이 추천과 달라도 그대로), 없는 종류는 거부
+  const box = Number(await t.rpc('save_location', { p: { name: '소모품 모음', parent_id: room, kind: '박스' } }));
+  const plain = Number(await t.rpc('save_location', { p: { name: '박스 보관대', parent_id: room, kind: '' } }));
+  assert.deepEqual([(await L(box)).kind, (await L(plain)).kind], ['박스', '']);
+  await rejects(t.rpc('save_location', { p: { name: 'Y', kind: '금고' } }), /종류 "금고"/);
+  // 순서 바꾸기·옮기기처럼 종류 없이 저장하는 호출은 종류를 유지, 수정으로 바꾸면 변경 이력에 남음
+  await t.rpc('save_location', { p: { id: box, name: '소모품 모음', parent_id: room, note: '', active: true, sort_order: 30 } });
+  assert.equal((await L(box)).kind, '박스');
+  await t.rpc('save_location', { p: { id: box, name: '소모품 모음', parent_id: room, kind: '캐비닛' } });
+  assert.ok((await t.rpc('list_audit', { p_entity: '보관위치' })).some((a) => /종류: 박스 → 캐비닛/.test(a.detail)));
+  // schema.sql 을 다시 실행해도 "없음"으로 둔 위치를 다시 추천하지 않음. 아직 정하지 않은(null) 위치만 채움
+  await t.db.exec(`update public.locations set kind = null where id = ${fz}`);
+  await t.db.exec((await import('node:fs')).readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8'));
+  assert.deepEqual([(await L(fz)).kind, (await L(plain)).kind], ['냉동고', '']);
+  // 화면: 자기 종류가 없으면 상위의 종류, 상위에 저온 위치가 있으면 저온 표시
+  store.locations = await locs();
+  assert.deepEqual(locationKind(shelf1), { kind: '냉동고', own: false, cold: true });
+  assert.deepEqual(locationKind(fz), { kind: '냉동고', own: true, cold: true });
+  assert.deepEqual(locationKind(box), { kind: '캐비닛', own: true, cold: false });
+  assert.deepEqual(locationKind(plain), { kind: '공간', own: false, cold: false });
+});

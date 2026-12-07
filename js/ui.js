@@ -1,4 +1,5 @@
 // 공통 UI 도우미
+import { icon } from './icons.js';
 export const store = {
   api: null, me: null, locations: [], settings: {}, alertCount: 0, categories: [],
 };
@@ -194,6 +195,49 @@ export function locationTree(includeInactive = false) {
   const walk = (pid, depth) => (byParent.get(pid) || []).flatMap((l) => [{ ...l, depth }, ...walk(l.id, depth + 1)]);
   return walk(0, 0);
 }
+// ---------- 보관위치 종류 (아이콘) ----------
+// [이름, 아이콘, 저온 여부]. DB 의 _location_kinds 와 같은 목록
+export const LOCATION_KINDS = [
+  ['공간', 'locRoom', false], ['냉장고', 'locFridge', true], ['냉동고', 'locFreezer', true], ['냉장/냉동고', 'locFridgeFreezer', true],
+  ['초저온', 'locUlt', true], ['서랍장', 'locDrawer', false], ['선반', 'locShelf', false], ['시약장', 'locReagent', false],
+  ['캐비닛', 'locCabinet', false], ['랙', 'locRack', false], ['박스', 'locBox', false], ['스토리지박스', 'locStorage', false],
+];
+// 이름으로 종류 추천 (DB 의 _guess_location_kind 와 같은 규칙). 맞는 것이 없으면 ''
+export function guessLocationKind(name) {
+  const n = String(name ?? '').toLowerCase();
+  if (/(초저온|-80|-70|deep)/.test(n)) return '초저온';
+  if (/냉장/.test(n) && /냉동/.test(n)) return '냉장/냉동고';
+  if (/(냉동|-20|-30|freezer)/.test(n)) return '냉동고';
+  if (/(냉장|4℃|4°c|4도|fridge|refrigerat)/.test(n)) return '냉장고';
+  if (/(스토리지|storage|cryo)/.test(n)) return '스토리지박스';
+  if (/(서랍|drawer)/.test(n)) return '서랍장';
+  if (/시약장/.test(n)) return '시약장';
+  if (/(캐비닛|캐비넷|cabinet)/.test(n)) return '캐비닛';
+  if (/(선반|shelf)/.test(n)) return '선반';
+  if (/(랙|rack)/.test(n)) return '랙';
+  if (/(박스|상자|box)/.test(n)) return '박스';
+  if (/(실|룸)( |$)/.test(n) || /(창고|공간|room|lab)/.test(n)) return '공간';
+  return '';
+}
+// 위치의 종류: 자기 종류가 없으면 가장 가까운 상위의 종류. cold = 자기나 상위 중 저온(냉장·냉동·초저온) 위치가 있음
+export function locationKind(id) {
+  let kind = '', own = false, cold = false;
+  for (let l = store.locations.find((x) => x.id === Number(id)), first = true, i = 0; l && i < 30; l = store.locations.find((x) => x.id === l.parent_id), first = false, i++) {
+    const k = LOCATION_KINDS.find(([name]) => name === l.kind);
+    if (!k) continue;
+    if (!kind) { kind = k[0]; own = first; }
+    cold = cold || k[2];
+  }
+  return { kind, own, cold };
+}
+// 종류 아이콘. inherit: 자기 종류가 없으면 상위의 종류로 표시 (재고 줄의 위치 칸 등). 종류가 없으면 slot 이 true 일 때 빈 자리만 차지
+export function locationIcon(id, { size = 15, inherit = false, slot = false } = {}) {
+  const k = locationKind(id);
+  const name = k.own || inherit ? k.kind : '';
+  if (!name) return slot ? `<span class="loc-ico" style="width:${size}px"></span>` : '';
+  return `<span class="loc-ico ${k.cold ? 'cold' : ''}" title="${esc(name)}">${icon(LOCATION_KINDS.find(([n]) => n === name)[1], size)}</span>`;
+}
+
 export function locationOptions(selected, { blank = '' } = {}) {
   const opts = locationTree().map((l) =>
     `<option value="${l.id}" ${String(l.id) === String(selected) ? 'selected' : ''}>${esc(l.path)}</option>`);

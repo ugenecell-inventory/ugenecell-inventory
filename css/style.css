@@ -543,3 +543,12 @@ label.unit-rel select { height: 30px; padding: 0 6px; }
 .qu-u { display: inline-block; min-width: var(--qu-w, 2.2em); text-align: left; }
 .qu-extra { margin-top: 2px; }
 @media (max-width: 640px) { .table.cardify .qu-u { min-width: 0; } }
+
+/* 보관위치 종류 아이콘 (저온 위치는 푸른색) */
+.loc-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--muted); margin-right: 5px; vertical-align: -2px; }
+.loc-ico.cold { color: var(--blue); }
+.loc-node.sel .loc-ico { color: inherit; }
+.loc-node.dim { opacity: .55; }
+.loc-q { width: 100%; height: 32px; font-size: 13px; margin: 2px 0 6px; }
+.loc-cell { display: inline-flex; align-items: flex-start; }
+.loc-cell .loc-ico { margin-top: 1px; }

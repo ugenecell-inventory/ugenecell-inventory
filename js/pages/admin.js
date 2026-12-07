@@ -1,5 +1,5 @@
 // 관리: 사용자 승인/권한, 보관위치, 설정
-import { store, esc, $, $$, fmtDateTime, fmtQty, modal, toast, confirmBox, locationTree, locationOptions, descendantIds, refreshBootstrap, refreshAlertBadge, isAutoCat, hashParam } from '../ui.js';
+import { store, esc, $, $$, fmtDateTime, fmtQty, modal, toast, confirmBox, locationTree, locationOptions, descendantIds, refreshBootstrap, refreshAlertBadge, isAutoCat, hashParam, LOCATION_KINDS, guessLocationKind, locationIcon } from '../ui.js';
 import { attachProductPicker } from '../picker.js';
 import { displayId } from '../login-id.js';
 import { CONFIG } from '../config.js';
@@ -83,12 +83,12 @@ async function locations(el) {
   const siblings = (l) => tree.filter((x) => (x.parent_id ?? null) === (l.parent_id ?? null));
   el.innerHTML = `
     <div class="row-between"><h3>보관위치</h3><button class="btn primary" data-add="">+ 최상위 위치 추가</button></div>
-    <p class="hint">예: 냉동고 -20℃ > 2칸 > 박스 A 처럼 계층으로 만들 수 있습니다. ↑ ↓ 로 같은 단계 안의 순서를 바꿀 수 있습니다(재고 화면에도 이 순서로 표시). <b>⠿ 를 잡고 끌어서</b> 다른 줄의 <b>가운데</b>에 놓으면 그 하위로, 줄의 <b>위·아래 가장자리</b>(파란 선)에 놓으면 그 앞·뒤 순서로, 맨 위 칸에 놓으면 최상위로 옮겨집니다(하위 위치·재고도 함께, PC). 휴대폰에서는 수정 → 상위 위치를 바꾸세요. 재고가 남은 위치는 삭제할 수 없고, 기록이 있는 위치는 숨김 처리됩니다.</p>
+    <p class="hint">예: 냉동고 -20℃ > 2칸 > 박스 A 처럼 계층으로 만들 수 있습니다. <b>종류</b>(냉장고 · 서랍장 · 스토리지박스 등)를 정하면 아이콘으로 표시됩니다. ↑ ↓ 로 같은 단계 안의 순서를 바꿀 수 있습니다(재고 화면에도 이 순서로 표시). <b>⠿ 를 잡고 끌어서</b> 다른 줄의 <b>가운데</b>에 놓으면 그 하위로, 줄의 <b>위·아래 가장자리</b>(파란 선)에 놓으면 그 앞·뒤 순서로, 맨 위 칸에 놓으면 최상위로 옮겨집니다(하위 위치·재고도 함께, PC). 휴대폰에서는 수정 → 상위 위치를 바꾸세요. 재고가 남은 위치는 삭제할 수 없고, 기록이 있는 위치는 숨김 처리됩니다.</p>
     <div class="loc-root-drop" data-drop-root>⠿ 로 끌어 여기에 놓으면 <b>최상위</b>로 옮깁니다</div>
     <ul class="loc-admin">${tree.map((l) => `
       <li style="padding-left:${l.depth * 22}px" class="${l.active ? '' : 'inactive'}" data-id="${l.id}" draggable="true" title="${esc(l.path)}${l.note ? '\n' + esc(l.note) : ''}">
         <span class="grip" title="끌어서 다른 위치 아래로 옮기기">⠿</span>
-        <span class="grow">${l.depth ? '└ ' : ''}<b>${esc(l.name)}</b> ${l.note ? `<span class="muted small">${esc(l.note)}</span>` : ''} ${l.active ? '' : '<span class="badge gray">숨김</span>'}</span>
+        <span class="grow">${l.depth ? '└ ' : ''}${locationIcon(l.id, { slot: true })}<b>${esc(l.name)}</b> ${l.kind ? `<span class="muted small">${esc(l.kind)}</span>` : ''} ${l.note ? `<span class="muted small">${esc(l.note)}</span>` : ''} ${l.active ? '' : '<span class="badge gray">숨김</span>'}</span>
         <span class="order-btns">
           <button class="btn sm icon" data-up="${l.id}" title="위로" aria-label="위로" ${siblings(l)[0].id === l.id ? 'disabled' : ''}>↑</button>
           <button class="btn sm icon" data-down="${l.id}" title="아래로" aria-label="아래로" ${siblings(l).at(-1).id === l.id ? 'disabled' : ''}>↓</button>
@@ -101,11 +101,18 @@ async function locations(el) {
   const form = (l = {}) => `
     <label>이름 *<input name="name" required value="${esc(l.name || '')}" placeholder="예: 냉동고 -20℃, 2칸, 박스 A"></label>
     <label>상위 위치<select name="parent_id">${locationOptions(l.parent_id ?? '', { blank: '(최상위)' })}</select></label>
+    <label><span>종류 <small class="muted">(아이콘 표시 · 이름으로 미리 골라 줍니다)</small></span><select name="kind"><option value="">없음 (상위 위치를 따름)</option>${LOCATION_KINDS.map(([k]) => `<option ${k === (l.kind ?? '') ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>
     <div class="grid2">
       <label>정렬 순서<input name="sort_order" type="number" value="${l.sort_order ?? 0}"></label>
       <label>메모<input name="note" value="${esc(l.note || '')}" placeholder="온도, 담당자 등"></label>
     </div>`;
   const save = (title, l) => modal({ title, submitLabel: '저장', body: form(l),
+    onOpen: (dlg) => {   // 새 위치: 이름을 치는 동안 종류를 추천 (직접 고른 뒤에는 바꾸지 않음)
+      if (l.id) return;
+      const f = dlg.querySelector('form'); let picked = false;
+      f.elements.kind.addEventListener('change', () => { picked = true; });
+      f.elements.name.addEventListener('input', () => { if (!picked) f.elements.kind.value = guessLocationKind(f.elements.name.value); });
+    },
     onSubmit: (f, d) => store.api.rpc('save_location', { p: { ...d, id: l.id ?? null, sort_order: Number(d.sort_order || 0) } }) });
 
   el.onclick = async (e) => {

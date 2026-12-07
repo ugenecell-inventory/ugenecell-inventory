@@ -31,6 +31,19 @@ const P = {
   cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 2-1.6L22 7H6"/>',
   clipboard: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+  // 보관위치 종류 (ui.js LOCATION_KINDS)
+  locRoom: '<path d="M4 21h16"/><path d="M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17"/><path d="M14.5 12.5h.01"/>',
+  locFridge: '<rect x="6" y="2.5" width="12" height="19" rx="2"/><path d="M6 9h12"/><path d="M9.5 5v1.5M9.5 12v3.5"/>',
+  locFreezer: '<path d="M12 2.5v19M3.8 7.25l16.4 9.5M3.8 16.75l16.4-9.5"/><path d="m9.6 4.6 2.4 2 2.4-2M9.6 19.4l2.4-2 2.4 2"/>',
+  locFridgeFreezer: '<rect x="6" y="2.5" width="12" height="19" rx="2"/><path d="M6 11h12"/><path d="M12 4.6v4M10.3 5.6l3.4 2M10.3 7.6l3.4-2"/><path d="M9.5 14v3.5"/>',
+  locUlt: '<path d="M8 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0Z"/><path d="M10 17.2h.01"/><path d="M18 4.5v5M15.9 5.75l4.2 2.5M15.9 8.25l4.2-2.5"/>',
+  locDrawer: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16"/><path d="M10.5 6h3M10.5 12h3M10.5 18h3"/>',
+  locShelf: '<path d="M5 3v18M19 3v18"/><path d="M5 7h14M5 12.5h14M5 18h14"/>',
+  locReagent: '<rect x="3.5" y="3" width="17" height="18" rx="2"/><path d="M10.5 7h3"/><path d="M11 7v3.2l-2.7 4.7a1.2 1.2 0 0 0 1 1.8h5.4a1.2 1.2 0 0 0 1-1.8L13 10.2V7"/>',
+  locCabinet: '<rect x="4" y="3" width="16" height="16" rx="2"/><path d="M12 3v16"/><path d="M9.5 10v2.5M14.5 10v2.5"/><path d="M7 19v2M17 19v2"/>',
+  locRack: '<rect x="3" y="7" width="18" height="10" rx="2"/><circle cx="7.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="16.5" cy="12" r="1.6"/>',
+  locBox: '<path d="M4 9h16v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z"/><path d="M4 9 6 4h12l2 5"/><path d="M12 4v5"/><path d="M10 13.5h4"/>',
+  locStorage: '<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9.2 3.5v17M14.8 3.5v17M3.5 9.2h17M3.5 14.8h17"/>',
 };
 
 export function icon(name, size = 18, cls = '') {

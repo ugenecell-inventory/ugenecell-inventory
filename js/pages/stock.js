@@ -1,10 +1,10 @@
 // 재고 현황: 왼쪽 보관위치 트리 + 재고 목록, 드래그 앤 드롭으로 이동/소분
 import { store, esc, $, $$, fmtQty, expiryBadge, statusBadge, locationTree, descendantIds, locationPath, options,
-  categoryFilterOptions, matchCategory, catTag, STATUSES, debounce, daysUntil, warnDays, modal, toast, refreshAlertBadge, isAutoCat, hashParam, qtyUnit } from '../ui.js';
+  categoryFilterOptions, matchCategory, catTag, STATUSES, debounce, daysUntil, warnDays, modal, toast, refreshAlertBadge, isAutoCat, hashParam, qtyUnit, locationKind, locationIcon } from '../ui.js';
 import { actionSelect, runAction, openFefoIssue, scanAndIssue } from '../actions.js';
 import { icon } from '../icons.js';
 
-const state = { loc: null, q: '', category: '', status: '', expiring: false, todo: '', view: 'lot', open: new Set(), locOpen: null };
+const state = { loc: null, locQ: '', q: '', category: '', status: '', expiring: false, todo: '', view: 'lot', open: new Set(), locOpen: null };
 // 정리 필요: 처음 자료를 일단 올린 뒤 채워 넣을 것들
 const TODO = { lot: ['Lot 없음', (r) => !r.lot_no], exp: ['유효기간 없음', (r) => !r.expiry_date], cat: ['Cat# 없음 (자동 코드)', (r) => isAutoCat(r.cat_no)] };   // locOpen: 펼친 보관위치 id
 
@@ -14,6 +14,7 @@ export async function render(root) {
     <div class="stock-layout">
       <aside class="loc-panel card">
         <div class="loc-head"><h3>${icon('pin', 16)} 보관위치</h3><span class="muted small">재고 행을 위치로 끌어다 놓으면 이동·소분</span></div>
+        <input id="loc-q" type="search" class="loc-q" placeholder="위치 검색 (예: 서랍 7, 냉동)" value="${esc(state.locQ)}" aria-label="보관위치 검색">
         <div id="loc-tree" class="loc-tree"></div>
       </aside>
       <section class="card stock-main">
@@ -58,24 +59,35 @@ export async function render(root) {
     const total = (id) => [...descendantIds(id)].reduce((s, x) => s + (counts.get(x) || 0), 0);
     const hasKids = new Set(tree.map((l) => l.parent_id).filter(Boolean));
     if (!state.locOpen) state.locOpen = new Set();   // 처음엔 모두 접힘 (최상위만 보임)
-    // 접힌 위치의 하위는 숨김 (트리는 깊이 우선 순서)
-    let hideBelow = Infinity;
-    const visible = tree.filter((l) => {
-      if (l.depth > hideBelow) return false;
-      hideBelow = hasKids.has(l.id) && !state.locOpen.has(l.id) ? l.depth : Infinity;
-      return true;
-    });
+    // 위치 검색: 경로나 종류에 검색어(띄어 쓰면 모두)가 들어 있는 위치와 그 상위만, 접힘과 상관없이 펼쳐서 보여 줌
+    const terms = state.locQ.toLowerCase().split(' ').filter(Boolean);
+    let visible, hits = null;
+    if (terms.length) {
+      const byId = new Map(tree.map((l) => [l.id, l]));
+      hits = new Set(tree.filter((l) => { const hay = `${l.path} ${locationKind(l.id).kind}`.toLowerCase(); return terms.every((t) => hay.includes(t)); }).map((l) => l.id));
+      const show = new Set(hits);
+      for (const id of hits) for (let p = byId.get(byId.get(id).parent_id); p; p = byId.get(p.parent_id)) show.add(p.id);
+      visible = tree.filter((l) => show.has(l.id));
+    } else {
+      // 접힌 위치의 하위는 숨김 (트리는 깊이 우선 순서)
+      let hideBelow = Infinity;
+      visible = tree.filter((l) => {
+        if (l.depth > hideBelow) return false;
+        hideBelow = hasKids.has(l.id) && !state.locOpen.has(l.id) ? l.depth : Infinity;
+        return true;
+      });
+    }
     const tw = (l) => {
-      if (!hasKids.has(l.id)) return '<span class="tw"></span>';
+      if (!hasKids.has(l.id) || hits) return '<span class="tw"></span>';
       const o = state.locOpen.has(l.id);
       return `<button type="button" class="tw" data-tw="${l.id}" aria-expanded="${o}" title="${o ? '접기' : '펼치기'}">${o ? '▾' : '▸'}</button>`;
     };
     const allOpen = [...hasKids].every((id) => state.locOpen.has(id));
     $('#loc-tree').innerHTML = `
-      <div class="loc-node ${state.loc ? '' : 'sel'}" data-loc=""><span>전체</span><span class="loc-all">${hasKids.size ? `<button type="button" class="tw-all" data-twall="${allOpen ? 'close' : 'open'}">${allOpen ? '모두 접기' : '모두 펼치기'}</button>` : ''}<span class="cnt">${rows.length}</span></span></div>
-      ${visible.map((l) => `<div class="loc-node ${state.loc === l.id ? 'sel' : ''}" data-loc="${l.id}" style="padding-left:${4 + l.depth * 16}px" title="${esc(l.path)}${l.note ? '\n' + esc(l.note) : ''}">
-          <span class="ln">${tw(l)}${esc(l.name)}</span><span class="cnt">${total(l.id) || ''}</span></div>`).join('')}
-      ${tree.length ? '' : '<p class="muted small">보관위치가 없습니다. 관리 메뉴에서 추가하세요.</p>'}`;
+      <div class="loc-node ${state.loc ? '' : 'sel'}" data-loc=""><span>전체</span><span class="loc-all">${hits ? `<span class="muted small">검색 ${hits.size}곳</span>` : hasKids.size ? `<button type="button" class="tw-all" data-twall="${allOpen ? 'close' : 'open'}">${allOpen ? '모두 접기' : '모두 펼치기'}</button>` : ''}<span class="cnt">${rows.length}</span></span></div>
+      ${visible.map((l) => `<div class="loc-node ${state.loc === l.id ? 'sel' : ''} ${hits && !hits.has(l.id) ? 'dim' : ''}" data-loc="${l.id}" style="padding-left:${4 + l.depth * 16}px" title="${esc(l.path)}${locationKind(l.id).kind ? ` · ${esc(locationKind(l.id).kind)}` : ''}${l.note ? '\n' + esc(l.note) : ''}">
+          <span class="ln">${tw(l)}${locationIcon(l.id, { slot: true })}${esc(l.name)}</span><span class="cnt">${total(l.id) || ''}</span></div>`).join('')}
+      ${tree.length ? (hits && !hits.size ? '<p class="muted small">일치하는 위치가 없습니다.</p>' : '') : '<p class="muted small">보관위치가 없습니다. 관리 메뉴에서 추가하세요.</p>'}`;
   };
 
   const draw = () => {
@@ -91,7 +103,7 @@ export async function render(root) {
         <td data-label="Lot">${esc(r.lot_no || '-')}${r.parent_lot_id ? ' <span class="muted small">(소분)</span>' : ''}</td>
         <td data-label="유효기간">${expiryBadge(r.expiry_date)}</td>
         <td data-label="상태">${statusBadge(r.status)}</td>
-        <td data-label="위치" class="small">${esc(locationPath(r.location_id))}</td>
+        <td data-label="위치" class="small"><span class="loc-cell">${locationIcon(r.location_id, { size: 14, inherit: true })}<span>${esc(locationPath(r.location_id))}</span></span></td>
         <td data-label="수량" class="num card-qty">${qtyUnit(r.qty, r.unit)}</td>
         <td class="card-actions"><div class="actions"><button class="btn sm" data-act="consume">출고</button>${actionSelect()}<span class="drag-handle" title="끌어서 위치로 이동">${icon('grip', 16)}</span></div></td>
       </tr>`;
@@ -123,6 +135,7 @@ export async function render(root) {
 
   // 필터
   $('#f-q').addEventListener('input', debounce((e) => { state.q = e.target.value; draw(); }));
+  $('#loc-q').addEventListener('input', debounce((e) => { state.locQ = e.target.value; drawTree(); }, 120));
   $('#f-cat').addEventListener('change', (e) => { state.category = e.target.value; draw(); });
   $('#f-status').addEventListener('change', (e) => { state.status = e.target.value; draw(); });
   $('#f-exp').addEventListener('change', (e) => { state.expiring = e.target.checked; draw(); });

@@ -31,6 +31,31 @@ create table if not exists public.locations (
   created_at  timestamptz not null default now(),
   unique nulls not distinct (parent_id, name)
 );
+-- 보관위치 종류 (아이콘 표시용). null = 아직 정하지 않음(아래에서 이름으로 한 번 추천), '' = 없음(상위 위치를 따름)
+alter table public.locations add column if not exists kind text;
+create or replace function public._location_kinds() returns text[] language sql immutable as $$
+  select array['공간','냉장고','냉동고','냉장/냉동고','초저온','서랍장','선반','시약장','캐비닛','랙','박스','스토리지박스'];
+$$;
+-- 이름으로 종류 추천 (js/ui.js 의 guessLocationKind 와 같은 규칙). 맞는 것이 없으면 ''
+create or replace function public._guess_location_kind(p_name text) returns text
+language sql immutable as $$
+  select case
+    when n ~ '(초저온|-80|-70|deep)' then '초저온'
+    when n ~ '냉장' and n ~ '냉동' then '냉장/냉동고'
+    when n ~ '(냉동|-20|-30|freezer)' then '냉동고'
+    when n ~ '(냉장|4℃|4°c|4도|fridge|refrigerat)' then '냉장고'
+    when n ~ '(스토리지|storage|cryo)' then '스토리지박스'
+    when n ~ '(서랍|drawer)' then '서랍장'
+    when n ~ '시약장' then '시약장'
+    when n ~ '(캐비닛|캐비넷|cabinet)' then '캐비닛'
+    when n ~ '(선반|shelf)' then '선반'
+    when n ~ '(랙|rack)' then '랙'
+    when n ~ '(박스|상자|box)' then '박스'
+    when n ~ '(실|룸)( |$)' or n ~ '(창고|공간|room|lab)' then '공간'
+    else '' end
+  from (select lower(coalesce(p_name, '')) as n) x;
+$$;
+update public.locations set kind = public._guess_location_kind(name) where kind is null;
 
 create table if not exists public.products (
   id          bigint generated always as identity primary key,
@@ -536,7 +561,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 4 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 5 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -549,7 +574,7 @@ begin
     'me', to_jsonb(me),
     'locations', coalesce((select jsonb_agg(jsonb_build_object(
         'id', id, 'parent_id', parent_id, 'name', name, 'note', note,
-        'sort_order', sort_order, 'active', active, 'path', public.location_path(id),
+        'sort_order', sort_order, 'active', active, 'kind', coalesce(kind, ''), 'path', public.location_path(id),
         'last_count', (select max(st.created_at) from public.stocktakes st where public.locations.id = any(st.location_ids)))
         order by sort_order, name) from public.locations), '[]'),
     'settings', coalesce((select jsonb_object_agg(key, value) from public.settings), '{}'),
@@ -1320,7 +1345,7 @@ begin
       raise exception '"%" 은(는) 숨긴 보관위치입니다. 관리 > 보관위치에서 되살리거나 다른 위치를 쓰세요.', part;
     end if;
     if nxt is null then
-      insert into public.locations(parent_id, name) values (cur, part) returning id into nxt;
+      insert into public.locations(parent_id, name, kind) values (cur, part, public._guess_location_kind(part)) returning id into nxt;
       perform public._audit('보관위치', nxt::text, public.location_path(nxt), '추가', '엑셀 일괄등록으로 자동 생성');
     end if;
     cur := nxt;
@@ -1409,13 +1434,19 @@ end $$;
 create or replace function public.save_location(p jsonb) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare v_id bigint; v_parent bigint := nullif(p->>'parent_id','')::bigint; old public.locations; o jsonb; n jsonb; v_detail text;
+  v_kind text := trim(coalesce(p->>'kind',''));
 begin
   perform public._require_admin();
   if coalesce(trim(p->>'name'),'') = '' then raise exception '위치 이름을 입력하세요.'; end if;
+  if v_kind <> '' and not (v_kind = any(public._location_kinds())) then
+    raise exception '보관위치 종류 "%"은(는) 없습니다. (%)', v_kind, array_to_string(public._location_kinds(), ', ');
+  end if;
   begin
     if (p->>'id') is null then
-      insert into public.locations(parent_id, name, note, sort_order)
-      values (v_parent, trim(p->>'name'), coalesce(p->>'note',''), coalesce((p->>'sort_order')::int, 0))
+      -- 종류를 보내지 않으면 이름으로 추천 (순서 바꾸기·옮기기처럼 종류 없이 저장하는 호출은 기존 종류를 유지)
+      insert into public.locations(parent_id, name, note, sort_order, kind)
+      values (v_parent, trim(p->>'name'), coalesce(p->>'note',''), coalesce((p->>'sort_order')::int, 0),
+              case when p ? 'kind' then v_kind else public._guess_location_kind(p->>'name') end)
       returning id into v_id;
       perform public._audit('보관위치', v_id::text, public.location_path(v_id), '추가', '');
     else
@@ -1436,14 +1467,17 @@ begin
           raise exception '하위 위치가 있습니다. 하위 위치를 먼저 정리하세요.';
         end if;
       end if;
-      o := jsonb_build_object('name', old.name, 'parent', coalesce(public.location_path(old.parent_id), '(최상위)'), 'note', old.note, 'active', old.active);
+      o := jsonb_build_object('name', old.name, 'parent', coalesce(public.location_path(old.parent_id), '(최상위)'), 'note', old.note, 'active', old.active,
+                              'kind', coalesce(nullif(old.kind, ''), '(없음)'));
       update public.locations set parent_id = v_parent, name = trim(p->>'name'),
         note = coalesce(p->>'note',''), sort_order = coalesce((p->>'sort_order')::int, sort_order),
-        active = coalesce((p->>'active')::boolean, active)
+        active = coalesce((p->>'active')::boolean, active),
+        kind = case when p ? 'kind' then v_kind else kind end
       where id = v_id;
-      select jsonb_build_object('name', name, 'parent', coalesce(public.location_path(parent_id), '(최상위)'), 'note', note, 'active', active)
+      select jsonb_build_object('name', name, 'parent', coalesce(public.location_path(parent_id), '(최상위)'), 'note', note, 'active', active,
+                                'kind', coalesce(nullif(kind, ''), '(없음)'))
         into n from public.locations where id = v_id;
-      v_detail := public._diff(o, n, '{"name":"이름","parent":"상위 위치","note":"메모","active":"사용"}');
+      v_detail := public._diff(o, n, '{"name":"이름","parent":"상위 위치","note":"메모","active":"사용","kind":"종류"}');
       if v_detail is not null then perform public._audit('보관위치', v_id::text, public.location_path(v_id), '수정', v_detail); end if;
     end if;
   exception when unique_violation then
