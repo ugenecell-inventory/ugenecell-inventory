@@ -34,7 +34,7 @@ create table if not exists public.locations (
 -- 보관위치 종류 (아이콘 표시용). null = 아직 정하지 않음(아래에서 이름으로 한 번 추천), '' = 없음(상위 위치를 따름)
 alter table public.locations add column if not exists kind text;
 create or replace function public._location_kinds() returns text[] language sql immutable as $$
-  select array['공간','냉장고','냉동고','냉장/냉동고','초저온','서랍장','선반','시약장','캐비닛','랙','박스','스토리지박스'];
+  select array['공간','냉장고','냉동고','냉장/냉동고','초저온','서랍장','선반','시약장','캐비닛','박스','스토리지박스'];
 $$;
 -- 이름으로 종류 추천 (js/ui.js 의 guessLocationKind 와 같은 규칙). 맞는 것이 없으면 ''
 create or replace function public._guess_location_kind(p_name text) returns text
@@ -48,14 +48,14 @@ language sql immutable as $$
     when n ~ '(서랍|drawer)' then '서랍장'
     when n ~ '시약장' then '시약장'
     when n ~ '(캐비닛|캐비넷|cabinet)' then '캐비닛'
-    when n ~ '(선반|shelf)' then '선반'
-    when n ~ '(랙|rack)' then '랙'
+    when n ~ '(선반|shelf|랙|rack)' then '선반'   -- 랙 = 철제 선반 랙 (튜브 랙이 아님)
     when n ~ '(박스|상자|box)' then '박스'
     when n ~ '(실|룸)( |$)' or n ~ '(창고|공간|room|lab)' then '공간'
     else '' end
   from (select lower(coalesce(p_name, '')) as n) x;
 $$;
 update public.locations set kind = public._guess_location_kind(name) where kind is null;
+update public.locations set kind = '선반' where kind = '랙';   -- '랙' 종류는 없앰 (철제 선반 랙 = 선반)
 
 create table if not exists public.products (
   id          bigint generated always as identity primary key,
@@ -561,7 +561,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 5 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 6 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$

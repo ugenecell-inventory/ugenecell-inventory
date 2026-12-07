@@ -906,7 +906,7 @@ test('보관위치 종류: 이름으로 추천(화면과 DB 가 같은 규칙), 
   const { guessLocationKind, LOCATION_KINDS, locationKind, store } = await import('../js/ui.js');
   const expect = {
     '냉동고 -20℃': '냉동고', '초저온 -80': '초저온', 'Deep freezer': '초저온', '냉장고 4℃': '냉장고', '냉장/냉동고 1': '냉장/냉동고', '냉장냉동고': '냉장/냉동고',
-    '서랍장 3': '서랍장', '선반 A': '선반', '시약장': '시약장', '캐비닛 2': '캐비닛', '캐비넷': '캐비닛', '튜브 랙': '랙', '박스 A': '박스', '소모품 상자': '박스',
+    '서랍장 3': '서랍장', '선반 A': '선반', '시약장': '시약장', '캐비닛 2': '캐비닛', '캐비넷': '캐비닛', '철제 랙 2': '선반', 'Rack B': '선반', '박스 A': '박스', '소모품 상자': '박스',
     '스토리지박스 81칸': '스토리지박스', 'Cryobox 3': '스토리지박스', '실험실': '공간', '준비실 B': '공간', '창고': '공간', 'Room 201': '공간',
     'Freezer B': '냉동고', '1칸': '', '상온': '', '실험대': '',
   };
@@ -932,6 +932,7 @@ test('보관위치 종류: 이름으로 추천(화면과 DB 가 같은 규칙), 
   const plain = Number(await t.rpc('save_location', { p: { name: '박스 보관대', parent_id: room, kind: '' } }));
   assert.deepEqual([(await L(box)).kind, (await L(plain)).kind], ['박스', '']);
   await rejects(t.rpc('save_location', { p: { name: 'Y', kind: '금고' } }), /종류 "금고"/);
+  await rejects(t.rpc('save_location', { p: { name: 'Y', kind: '랙' } }), /종류 "랙"/);   // 랙은 없앤 종류 (선반으로 통합)
   // 순서 바꾸기·옮기기처럼 종류 없이 저장하는 호출은 종류를 유지, 수정으로 바꾸면 변경 이력에 남음
   await t.rpc('save_location', { p: { id: box, name: '소모품 모음', parent_id: room, note: '', active: true, sort_order: 30 } });
   assert.equal((await L(box)).kind, '박스');
@@ -941,6 +942,11 @@ test('보관위치 종류: 이름으로 추천(화면과 DB 가 같은 규칙), 
   await t.db.exec(`update public.locations set kind = null where id = ${fz}`);
   await t.db.exec((await import('node:fs')).readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8'));
   assert.deepEqual([(await L(fz)).kind, (await L(plain)).kind], ['냉동고', '']);
+  // 예전에 '랙'으로 저장된 위치는 갱신 때 '선반'으로
+  await t.db.exec(`update public.locations set kind = '랙' where id = ${box}`);
+  await t.db.exec((await import('node:fs')).readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8'));
+  assert.equal((await L(box)).kind, '선반');
+  await t.rpc('save_location', { p: { id: box, name: '소모품 모음', parent_id: room, kind: '캐비닛' } });
   // 화면: 자기 종류가 없으면 상위의 종류, 상위에 저온 위치가 있으면 저온 표시
   store.locations = await locs();
   assert.deepEqual(locationKind(shelf1), { kind: '냉동고', own: false, cold: true });

@@ -41,7 +41,6 @@ const P = {
   locShelf: '<path d="M5 3v18M19 3v18"/><path d="M5 7h14M5 12.5h14M5 18h14"/>',
   locReagent: '<rect x="3.5" y="3" width="17" height="18" rx="2"/><path d="M10.5 7h3"/><path d="M11 7v3.2l-2.7 4.7a1.2 1.2 0 0 0 1 1.8h5.4a1.2 1.2 0 0 0 1-1.8L13 10.2V7"/>',
   locCabinet: '<rect x="4" y="3" width="16" height="16" rx="2"/><path d="M12 3v16"/><path d="M9.5 10v2.5M14.5 10v2.5"/><path d="M7 19v2M17 19v2"/>',
-  locRack: '<rect x="3" y="7" width="18" height="10" rx="2"/><circle cx="7.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="16.5" cy="12" r="1.6"/>',
   locBox: '<path d="M4 9h16v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z"/><path d="M4 9 6 4h12l2 5"/><path d="M12 4v5"/><path d="M10 13.5h4"/>',
   locStorage: '<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9.2 3.5v17M14.8 3.5v17M3.5 9.2h17M3.5 14.8h17"/>',
 };

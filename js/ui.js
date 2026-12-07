@@ -200,7 +200,7 @@ export function locationTree(includeInactive = false) {
 export const LOCATION_KINDS = [
   ['공간', 'locRoom', false], ['냉장고', 'locFridge', true], ['냉동고', 'locFreezer', true], ['냉장/냉동고', 'locFridgeFreezer', true],
   ['초저온', 'locUlt', true], ['서랍장', 'locDrawer', false], ['선반', 'locShelf', false], ['시약장', 'locReagent', false],
-  ['캐비닛', 'locCabinet', false], ['랙', 'locRack', false], ['박스', 'locBox', false], ['스토리지박스', 'locStorage', false],
+  ['캐비닛', 'locCabinet', false], ['박스', 'locBox', false], ['스토리지박스', 'locStorage', false],
 ];
 // 이름으로 종류 추천 (DB 의 _guess_location_kind 와 같은 규칙). 맞는 것이 없으면 ''
 export function guessLocationKind(name) {
@@ -213,8 +213,7 @@ export function guessLocationKind(name) {
   if (/(서랍|drawer)/.test(n)) return '서랍장';
   if (/시약장/.test(n)) return '시약장';
   if (/(캐비닛|캐비넷|cabinet)/.test(n)) return '캐비닛';
-  if (/(선반|shelf)/.test(n)) return '선반';
-  if (/(랙|rack)/.test(n)) return '랙';
+  if (/(선반|shelf|랙|rack)/.test(n)) return '선반';   // 랙 = 철제 선반 랙 (튜브 랙이 아님)
   if (/(박스|상자|box)/.test(n)) return '박스';
   if (/(실|룸)( |$)/.test(n) || /(창고|공간|room|lab)/.test(n)) return '공간';
   return '';
