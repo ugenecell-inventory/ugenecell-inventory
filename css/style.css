@@ -209,8 +209,9 @@ body.is-dragging .loc-node[data-loc]:not([data-loc=""]) { border-color: var(--li
 .loc-admin li.drop-before { box-shadow: inset 0 3px 0 var(--brand); }
 .loc-admin li.drop-after { box-shadow: inset 0 -3px 0 var(--brand); }
 .loc-admin li.drop { outline: 1.5px dashed var(--brand); outline-offset: -2px; background: var(--brand-soft); }
-.loc-root-drop { display: none; margin: 6px 0; padding: 10px; text-align: center; border: 1.5px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 13px; }
-.loc-dragging .loc-root-drop { display: block; }
+/* 끌기 시작할 때 목록이 밀리면 브라우저가 끌기를 취소하므로, 칸은 늘 자리를 차지하고 끌 때만 진하게 */
+.loc-root-drop { margin: 6px 0; padding: 8px; text-align: center; border: 1.5px dashed var(--line-2); border-radius: 8px; color: var(--muted); font-size: 12.5px; opacity: .55; }
+.loc-dragging .loc-root-drop { opacity: 1; border-color: var(--line); }
 .loc-root-drop.drop { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
 @media (hover: none) { .loc-admin li .grip { display: none; } }
 .stock-title { margin: 2px 0 6px; }
