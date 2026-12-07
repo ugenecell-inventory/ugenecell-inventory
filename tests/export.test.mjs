@@ -306,3 +306,20 @@ test('오류 행 엑셀: 사유와 함께 받아 고친 뒤 그대로 다시 올
   assert.deepEqual([cell('unit'), cell('qty'), cell('cat_no'), cell('lot_no'), cell('expiry_date')], ['pkg', 20, '00123', '0045', '2026-13']);
   assert.deepEqual(fonts(wb), ['맑은 고딕']);
 });
+
+test('엑셀 미리보기: 다른 제품에 합쳐진 제품의 회사 + Cat# 로 적으면 남긴 제품에 추가, 이름으로 찾을 때는 합쳐진 제품 제외', async () => {
+  const { planImport } = await import('../js/pages/excel.js');
+  const products = [
+    { id: 1, company: 'Qiagen', name: 'Kit X', cat_no: 'K-1', unit: 'box', merged_into: null },
+    { id: 2, company: 'qiagen', name: 'kit x', cat_no: 'NC-AAAA1111', unit: 'pkg', merged_into: 1 },
+  ];
+  const row = (o) => ({ category: '시약', subcategory: '', name: 'Kit X', company: 'Qiagen', cat_no: '', unit: 'box', qty: '1', location: '선반', lot_no: '', expiry_date: '', status: '', min_stock: '', ...o });
+  const res = planImport([
+    row({ company: 'qiagen', cat_no: 'NC-AAAA1111' }),   // 예전(합쳐진) 제품의 Cat# → 남긴 제품, 단위도 남긴 제품 기준
+    row({}),                                             // Cat# 비움: 합쳐진 제품은 세지 않으므로 1개 → 모호하지 않음
+    row({ company: 'qiagen', cat_no: 'NC-AAAA1111', unit: 'pkg' }),   // 예전 단위로 적으면 남긴 제품 단위와 달라 오류
+  ].map((r, i) => ({ ...r, _row: i + 2 })), products);
+  assert.equal(res[0].plan, '기존 제품에 추가 (합쳐진 제품 → Qiagen · Cat# K-1)');
+  assert.equal(res[1].plan, '기존 제품에 추가 (Cat# K-1)');
+  assert.match(res[2].errs.join(), /등록된 기본 단위 "box", 이 행 "pkg"/);
+});

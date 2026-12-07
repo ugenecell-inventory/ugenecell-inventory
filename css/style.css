@@ -532,3 +532,8 @@ label.unit-rel select { height: 30px; padding: 0 6px; }
 
 /* 대시보드: 정리 필요 (Cat# 없는 제품, Lot 없는 재고) */
 .todo-note { margin: -8px 0 18px; padding: 8px 12px; border-radius: 8px; background: var(--gray-soft); color: var(--text); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+/* 관리 > 제품 정리 */
+.merge-group { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+.merge-group .table td:first-child, .merge-group .table td:nth-child(2) { width: 70px; text-align: center; }
+.merge-item { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }

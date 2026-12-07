@@ -44,7 +44,7 @@ export async function render(root) {
     $('#p-table tbody').innerHTML = list.length ? list.map((p) => `
       <tr data-id="${p.id}" class="clickable ${p.active ? '' : 'inactive'}">
         <td class="hide-card">${catTag(p.category, p.subcategory)}</td>
-        <td class="card-title"><span class="show-card">${catTag(p.category, p.subcategory)}</span> <b>${esc(p.name)}</b>${p.hazard ? ` <span class="badge red" title="유해성">${esc(p.hazard)}</span>` : ''}${p.active ? '' : ' <span class="badge gray">미사용</span>'}</td>
+        <td class="card-title"><span class="show-card">${catTag(p.category, p.subcategory)}</span> <b>${esc(p.name)}</b>${p.hazard ? ` <span class="badge red" title="유해성">${esc(p.hazard)}</span>` : ''}${p.merged_into ? ' <span class="badge gray">합쳐짐</span>' : p.active ? '' : ' <span class="badge gray">미사용</span>'}</td>
         <td data-label="회사">${esc(p.company)}</td><td data-label="Cat#">${isAutoCat(p.cat_no) ? `<span class="muted" title="Cat# 없이 등록 (자동 코드 ${esc(p.cat_no)})">없음</span>` : esc(p.cat_no)}</td><td data-label="규격" class="small">${esc(p.spec)}</td>
         <td data-label="사용 가능" class="num ${isLow(p) ? 'low' : ''}">${stockText(p)}</td>
         <td data-label="최소" class="num muted">${p.min_stock > 0 ? fmtQty(p.min_stock) : '-'}</td>
@@ -90,8 +90,9 @@ export async function showProduct(p) {
         사용 가능 ${stockText(p)}${p.min_stock > 0 ? ` / 최소 ${fmtQty(p.min_stock)}` : ''}
         ${p.description ? `<div class="muted">${esc(p.description)}</div>` : ''}
         ${p.note ? `<div class="muted">비고: ${esc(p.note)}</div>` : ''}
+        ${p.merged_into ? '<div class="warn-text">다른 제품에 합쳐진 제품입니다. 재고와 주문은 남긴 제품에 있습니다. (되돌리기: 관리 > 제품 정리 > 합치기 기록)</div>' : ''}
       </div>
-      <div class="row-between"><h4>Lot · 위치별 재고</h4><div class="row"><button type="button" class="btn sm" id="pd-again">다시 입고</button><button type="button" class="btn sm" id="pd-order">주문 요청</button><button type="button" class="btn sm" id="pd-fefo">FEFO 출고</button><button type="button" class="btn sm" id="pd-edit">제품 정보 수정</button></div></div>
+      <div class="row-between"><h4>Lot · 위치별 재고</h4><div class="row"><button type="button" class="btn sm" id="pd-again">다시 입고</button><button type="button" class="btn sm" id="pd-order">주문 요청</button><button type="button" class="btn sm" id="pd-fefo">FEFO 출고</button><button type="button" class="btn sm" id="pd-edit">제품 정보 수정</button>${store.me.role === 'admin' && p.active && !p.merged_into ? '<button type="button" class="btn sm" id="pd-merge" title="같은 제품이 따로 등록되어 있으면 하나로 합칩니다 (관리 > 제품 정리)">다른 제품과 합치기</button>' : ''}</div></div>
       <div class="table-wrap"><table class="table compact" id="pd-stock">
         <thead><tr><th>Lot</th><th>유효기간</th><th>상태</th><th>위치</th><th class="num">수량</th><th></th></tr></thead>
         <tbody>${mine.length ? mine.map((s, i) => `<tr data-i="${i}">
@@ -112,6 +113,7 @@ export async function showProduct(p) {
       dlg.querySelector('#pd-fefo').addEventListener('click', async () => {
         if (await openFefoIssue({ product_id: p.id })) { changed = true; dlg.close(); }
       });
+      dlg.querySelector('#pd-merge')?.addEventListener('click', () => { dlg.close(); location.hash = `#/admin?tab=merge&p=${p.id}`; });
       dlg.querySelector('#pd-edit').addEventListener('click', async () => {
         if (await openProductModal(p)) { changed = true; dlg.close(); }
       });

@@ -228,7 +228,10 @@ const rowList = (list) => {   // "box 5·9행, pkg 212행" (단위별 행 번호
   return [...by.values()].map((g) => `${g[0].u.base} ${g.slice(0, 5).map((x) => x.r._row).join('·')}행${g.length > 5 ? ` 외 ${g.length - 5}행` : ''}`).join(', ');
 };
 export function checkImport(rows, products) {
-  const known = products.map((p) => ({ company: p.company, name: p.name, cat_no: p.cat_no, unit: p.unit }));
+  const known = products.map((p) => ({ id: p.id, company: p.company, name: p.name, cat_no: p.cat_no, unit: p.unit, merged_into: p.merged_into ?? null }));
+  // 다른 제품에 합쳐진 제품: 회사 + Cat# 로는 찾아지지만 남긴 제품으로 연결되고, 이름으로 찾을 때는 제외 (DB 의 _resolve_product 와 같은 규칙)
+  const byId = new Map(known.filter((p) => p.id != null).map((p) => [p.id, p]));
+  const resolve = (p) => { let x = p; for (let i = 0; x.merged_into != null && byId.has(x.merged_into) && i < 20; i++) x = byId.get(x.merged_into); return x; };
   const label = (p) => (p.row ? `${p.row}행의 새 제품${p.cat_no ? ` Cat# ${p.cat_no}` : ''}` : `Cat# ${p.cat_no}`);
   const out = rows.map((r) => {
     const errs = validate(r);
@@ -237,10 +240,11 @@ export function checkImport(rows, products) {
     let plan = '', warn = '', prod = null;
     if (!errs.length) {
       const cat = String(r.cat_no ?? '').trim(), company = String(r.company).trim();
-      const sameName = known.filter((p) => normKey(p.company) === normKey(company) && normKey(p.name) === normKey(r.name));
+      const sameName = known.filter((p) => p.merged_into == null && normKey(p.company) === normKey(company) && normKey(p.name) === normKey(r.name));
       if (cat) {
-        prod = known.find((p) => p.company === company && p.cat_no === cat);
-        if (prod) plan = prod.row ? `${prod.row}행의 새 제품에 추가` : '기존 제품에 추가';
+        const hit = known.find((p) => p.company === company && p.cat_no === cat);
+        prod = hit ? resolve(hit) : null;
+        if (prod) plan = prod.row ? `${prod.row}행의 새 제품에 추가` : prod === hit ? '기존 제품에 추가' : `기존 제품에 추가 (합쳐진 제품 → ${prod.company} · Cat# ${prod.cat_no})`;
         else {
           plan = '새 제품';
           const nc = sameName.filter((p) => p.auto || /^NC-/i.test(p.cat_no));

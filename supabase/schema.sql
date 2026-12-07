@@ -271,6 +271,35 @@ alter table public.transactions add column if not exists purpose text not null d
 alter table public.orders       enable row level security;
 alter table public.order_events enable row level security;
 
+-- ---------- 제품 합치기 (같은 제품이 둘로 등록된 경우 정리, 관리자) ----------
+-- 합쳐진 제품은 지우지 않고 숨긴 채 merged_into 로 남긴 제품을 가리킨다.
+-- (입출고 기록은 고치지 않음. 예전 회사·Cat# 로 다시 들어온 입고·엑셀·주문은 남긴 제품으로 연결됨)
+alter table public.products add column if not exists merged_into bigint references public.products(id);
+create table if not exists public.product_merges (
+  id          bigint generated always as identity primary key,
+  created_at  timestamptz not null default now(),
+  user_id     uuid references public.profiles(id),
+  from_id     bigint not null references public.products(id),   -- 합쳐져 숨긴 제품
+  into_id     bigint not null references public.products(id),   -- 남긴 제품
+  factor      numeric not null default 1 check (factor > 0),    -- 단위가 달랐으면: 남긴 제품 단위 1 = 합친 제품 단위 몇 개
+  lot_ids     bigint[] not null default '{}',                   -- 옮긴 재고단위 (되돌리기용)
+  order_ids   bigint[] not null default '{}',                   -- 옮긴 주문
+  moved_gtin  text not null default '',                         -- 남긴 제품으로 옮긴 바코드
+  from_active boolean not null default true,                    -- 합치기 전 사용 여부
+  undone_at   timestamptz,
+  undone_by   uuid references public.profiles(id)
+);
+-- "같은 제품 아님"으로 표시한 쌍 (중복 의심 목록에서 내림). a < b
+create table if not exists public.product_not_same (
+  a          bigint not null references public.products(id),
+  b          bigint not null references public.products(id),
+  created_at timestamptz not null default now(),
+  created_by uuid references public.profiles(id),
+  primary key (a, b)
+);
+alter table public.product_merges   enable row level security;
+alter table public.product_not_same enable row level security;
+
 -- ---------- 가입 시 프로필 생성 -------------------------------------
 -- 모든 가입자는 '승인 대기 일반 사용자'로 시작. (자동 관리자 없음: 웹에 공개된 뒤 남이 먼저 가입해도 안전)
 -- 첫 관리자는 가입 후 SQL Editor 에서 지정:
@@ -496,7 +525,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 1 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 3 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -567,12 +596,12 @@ begin
              public.location_path(t.to_location_id) as to_path
       from public.transactions t
       left join public.profiles u on u.id = t.user_id
-      left join public.products p on p.id = t.product_id
       left join public.lots l on l.id = t.lot_id
+      left join public.products p on p.id = coalesce(l.product_id, t.product_id)
       left join public.lots cl on cl.id = t.child_lot_id
       where (p_from is null or t.created_at >= public._day_start(p_from))
         and (p_to is null or t.created_at < public._day_start(p_to + 1))
-        and (p_product is null or t.product_id = p_product)
+        and (p_product is null or coalesce(l.product_id, t.product_id) = p_product)
       order by t.created_at desc, t.id desc
       limit greatest(1, least(coalesce(p_limit, 500), 1000000))
     ) x), '[]');
@@ -648,6 +677,19 @@ begin
   perform public._audit('제품', p_product::text, old.name, '바코드 연결', 'GTIN: ' || coalesce(nullif(old.gtin,''), '(없음)') || ' → ' || g);
 end $$;
 
+-- 합쳐진 제품이면 남긴 제품의 id (여러 번 합쳐졌으면 끝까지 따라감)
+create or replace function public._resolve_product(p_id bigint) returns bigint
+language plpgsql stable security definer set search_path = public as $$
+declare v bigint := p_id; nxt bigint; i int := 0;
+begin
+  loop
+    select merged_into into nxt from public.products where id = v;
+    exit when nxt is null or i >= 20;
+    v := nxt; i := i + 1;
+  end loop;
+  return v;
+end $$;
+
 -- Cat# 없는 제품의 자동 코드. 같은 회사 안에서 겹치지 않게 만든다
 create or replace function public._auto_cat_no(p_company text) returns text
 language plpgsql security definer set search_path = public as $$
@@ -675,6 +717,9 @@ begin
   if (p->>'id') is not null then
     select * into old from public.products where id = (p->>'id')::bigint for update;
     if old.id is null then raise exception '제품을 찾을 수 없습니다.'; end if;
+    if old.merged_into is not null then
+      raise exception '다른 제품에 합쳐진 제품입니다. 수정하려면 관리 > 제품 정리에서 합치기를 먼저 되돌리세요.';
+    end if;
   end if;
   if v_catno = '' then
     if old.id is not null and old.cat_no like 'NC-%' then
@@ -682,7 +727,8 @@ begin
     else
       if old.id is null then
         select count(*), string_agg(cat_no, ', ' order by cat_no) into v_n, v_cats from public.products
-         where public._norm_key(company) = public._norm_key(p->>'company') and public._norm_key(name) = public._norm_key(p->>'name');
+         where merged_into is null
+           and public._norm_key(company) = public._norm_key(p->>'company') and public._norm_key(name) = public._norm_key(p->>'name');
         if v_n > 0 then
           raise exception '회사·제품명이 같은 제품이 이미 있습니다 (Cat# %). 그 제품을 선택하거나, 다른 제품이면 Cat#를 적어 주세요.', v_cats;
         end if;
@@ -748,7 +794,7 @@ declare me public.profiles := public._me(); prod public.products; v_lot bigint; 
         v_loc bigint := nullif(p->>'location_id','')::bigint;
 begin
   perform public._check_qty(v_qty);
-  select * into prod from public.products where id = (p->>'product_id')::bigint;
+  select * into prod from public.products where id = public._resolve_product((p->>'product_id')::bigint);
   if prod.id is null then raise exception '제품을 찾을 수 없습니다.'; end if;
   if v_loc is null or not exists (select 1 from public.locations where id = v_loc and active) then
     raise exception '보관위치를 찾을 수 없거나 숨긴 위치입니다. 다른 위치를 고르세요.';
@@ -789,7 +835,7 @@ declare me public.profiles := public._me(); prod public.products; v_id bigint; v
 begin
   perform public._check_qty(v_qty);
   if nullif(p->>'product_id','') is not null then
-    select * into prod from public.products where id = (p->>'product_id')::bigint;
+    select * into prod from public.products where id = public._resolve_product((p->>'product_id')::bigint);
     if prod.id is null then raise exception '제품을 찾을 수 없습니다.'; end if;
   else
     if coalesce(trim(p->>'item_name'),'') = '' or coalesce(trim(p->>'company'),'') = '' or coalesce(trim(p->>'unit'),'') = '' then
@@ -797,10 +843,12 @@ begin
     end if;
     if v_catno <> '' then
       select * into prod from public.products where company = trim(p->>'company') and cat_no = v_catno;
+      if prod.merged_into is not null then select * into prod from public.products where id = public._resolve_product(prod.id); end if;
     else
       -- Cat# 비움 (save_product 와 같은 규칙): 회사 + 제품명이 같은 제품이 1개면 그 제품의 주문, 없으면 자동 코드, 여러 개면 오류
       select count(*), min(id), string_agg(cat_no, ', ' order by cat_no) into v_n, v_pid, v_cats from public.products
-       where public._norm_key(company) = public._norm_key(p->>'company') and public._norm_key(name) = public._norm_key(p->>'item_name');
+       where merged_into is null
+         and public._norm_key(company) = public._norm_key(p->>'company') and public._norm_key(name) = public._norm_key(p->>'item_name');
       if v_n > 1 then
         raise exception '회사·제품명이 같은 제품이 %개 있습니다 (Cat# %). 목록에서 그 제품을 고르거나 Cat#를 적어 주세요.', v_n, v_cats;
       elsif v_n = 1 then
@@ -972,9 +1020,9 @@ begin
   select * into o from public.orders where id = p_order for update;
   if o.id is null then raise exception '주문을 찾을 수 없습니다.'; end if;
   if o.status not in ('요청','주문중') then raise exception '요청 또는 주문중 상태에서만 입고할 수 있습니다. (현재: %)', o.status; end if;
-  v_pid := o.product_id;
+  v_pid := public._resolve_product(o.product_id);
   if v_pid is null then
-    select id into v_pid from public.products where company = o.company and cat_no = o.cat_no;
+    select public._resolve_product(id) into v_pid from public.products where company = o.company and cat_no = o.cat_no;
     if v_pid is null then
       v_pid := public.save_product(jsonb_build_object('category', o.category, 'name', o.item_name, 'company', o.company,
                  'cat_no', o.cat_no, 'unit', o.unit, 'spec', o.spec));
@@ -1300,12 +1348,13 @@ begin
       r := r || jsonb_build_object('unit', coalesce(v_base, ''));
       if coalesce(trim(r->>'cat_no'), '') <> '' then
         -- Cat# 있음: 회사 + Cat# 가 같아야 같은 제품 (Cat# 가 다르면 이름이 같아도 다른 제품)
-        select id into v_prod from public.products where company = trim(r->>'company') and cat_no = trim(r->>'cat_no');
+        select public._resolve_product(id) into v_prod from public.products where company = trim(r->>'company') and cat_no = trim(r->>'cat_no');
       else
         -- Cat# 없음: 회사 + 제품명(대소문자·띄어쓰기 무시)이 같은 제품에 추가. 여러 개면 어느 것인지 알 수 없으므로 오류
         select count(*), min(id), string_agg(cat_no, ', ' order by cat_no) into v_n, v_prod, v_cats
           from public.products
-         where public._norm_key(company) = public._norm_key(r->>'company') and public._norm_key(name) = public._norm_key(r->>'name');
+         where merged_into is null
+           and public._norm_key(company) = public._norm_key(r->>'company') and public._norm_key(name) = public._norm_key(r->>'name');
         if v_n > 1 then
           raise exception '회사·제품명이 같은 제품이 %개 있습니다 (Cat# %). 어느 제품인지 Cat#를 적어 주세요.', v_n, v_cats;
         end if;
@@ -1466,6 +1515,166 @@ begin
   if v_old is distinct from trim(p_name) then
     perform public._audit('사용자', auth.uid()::text, trim(p_name), '이름 변경', '이름: ' || coalesce(v_old,'') || ' → ' || trim(p_name));
   end if;
+end $$;
+
+-- ---------- 제품 합치기 (관리자) ---------------------------------------
+-- 중복 의심 묶음: ① 회사 + 제품명이 같음(대소문자·띄어쓰기 무시)  ② Cat# 가 같고 회사 표기만 다름
+-- dismissed = 묶음 안의 모든 쌍이 "같은 제품 아님"으로 표시됨 (새 제품이 끼면 다시 나타남)
+create or replace function public.merge_candidates() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public._require_admin();
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('kind', g.kind, 'ids', g.ids,
+             'dismissed', not exists (
+               select 1 from unnest(g.ids) x, unnest(g.ids) y
+               where x < y and not exists (select 1 from public.product_not_same n where n.a = x and n.b = y)))
+           order by g.kind desc, g.label, g.ids[1])
+    from (
+      select 'name' as kind, array_agg(id order by id) as ids, min(name) as label
+        from public.products where active and merged_into is null
+       group by public._norm_key(company), public._norm_key(name) having count(*) > 1
+      union all
+      select 'cat', array_agg(id order by id), min(name)
+        from public.products where active and merged_into is null and cat_no not like 'NC-%'
+       group by public._norm_key(cat_no) having count(*) > 1
+    ) g), '[]');
+end $$;
+
+-- "같은 제품 아님" 표시 / 표시 취소: p_ids 안의 모든 쌍
+create or replace function public.mark_not_same(p_ids jsonb, p_undo boolean default false) returns void
+language plpgsql security definer set search_path = public as $$
+declare ids bigint[];
+begin
+  perform public._require_admin();
+  select array_agg(x::bigint) into ids from jsonb_array_elements_text(p_ids) x;
+  if coalesce(array_length(ids, 1), 0) < 2 then raise exception '제품을 둘 이상 고르세요.'; end if;
+  if p_undo then
+    delete from public.product_not_same n where n.a = any(ids) and n.b = any(ids);
+  else
+    insert into public.product_not_same(a, b, created_by)
+    select x, y, auth.uid() from unnest(ids) x, unnest(ids) y where x < y
+    on conflict do nothing;
+  end if;
+end $$;
+
+-- 합치기: p_from 의 재고단위·주문을 p_into 로 옮기고 p_from 은 숨김. 입출고 기록과 수량은 고치지 않음(장부 대조 그대로).
+-- 단위가 다르면 p_factor = "남길 제품 단위 1 = 합칠 제품 단위 몇 개" (예: 1 box = 10 pkg → 10). 합칠 제품의 재고는 하위 단위 재고가 됨.
+create or replace function public.merge_products(p_from bigint, p_into bigint, p_factor numeric default null) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare me public.profiles := public._me(); a public.products; b public.products;
+  v_factor numeric := 1; v_lots bigint[]; v_orders bigint[]; v_gtin text := ''; v_id bigint; v_open int;
+begin
+  perform public._require_admin();
+  if p_from is null or p_into is null or p_from = p_into then raise exception '서로 다른 두 제품을 고르세요.'; end if;
+  perform 1 from public.products where id in (p_from, p_into) order by id for update;   -- id 순서로 잠금 (교착 방지)
+  select * into b from public.products where id = p_from;
+  select * into a from public.products where id = p_into;
+  if a.id is null or b.id is null then raise exception '제품을 찾을 수 없습니다.'; end if;
+  if b.merged_into is not null then raise exception '"%"은(는) 이미 다른 제품에 합쳐져 있습니다.', b.name; end if;
+  if a.merged_into is not null then raise exception '남길 제품 "%"이(가) 다른 제품에 합쳐진 제품입니다.', a.name; end if;
+  if not a.active then raise exception '남길 제품 "%"이(가) 미사용 상태입니다. 먼저 사용 중으로 바꾸세요.', a.name; end if;
+  select count(*) into v_open from public.orders where product_id = b.id and status in ('요청','주문중');
+  if lower(a.unit) <> lower(b.unit) then
+    if p_factor is null or p_factor <= 0 then
+      raise exception '단위가 다릅니다 (남길 제품 %, 합칠 제품 %). 1 %가 몇 %인지 넣어 주세요.', a.unit, b.unit, a.unit, b.unit;
+    end if;
+    if p_factor < 1 then
+      raise exception '합칠 제품의 단위(%)가 더 큰 포장입니다. 남길 제품과 합칠 제품을 바꿔서 합치세요.', b.unit;
+    end if;
+    if v_open > 0 then
+      raise exception '합칠 제품에 진행 중인 주문이 %건 있고 단위가 다릅니다. 주문을 먼저 입고·마감·취소한 뒤 합치세요.', v_open;
+    end if;
+    v_factor := p_factor;
+  end if;
+  select coalesce(array_agg(id order by id), '{}') into v_lots from public.lots where product_id = b.id;
+  select coalesce(array_agg(id order by id), '{}') into v_orders from public.orders where product_id = b.id;
+  if v_factor <> 1 then
+    update public.lots set product_id = a.id, factor = factor * v_factor where product_id = b.id;
+  else   -- 같은 단위(표기만 다른 경우 포함): 기본 재고단위의 단위 이름을 남길 제품에 맞춤
+    update public.lots set product_id = a.id,
+           unit = case when parent_lot_id is null and factor = 1 and unit = b.unit then a.unit else unit end
+     where product_id = b.id;
+  end if;
+  update public.orders set product_id = a.id,
+         unit = case when status in ('요청','주문중') and unit = b.unit then a.unit else unit end
+   where product_id = b.id;
+  if a.gtin = '' and b.gtin <> '' then   -- 바코드는 남길 제품에 없을 때만 옮김
+    v_gtin := b.gtin;
+    update public.products set gtin = '' where id = b.id;
+    update public.products set gtin = v_gtin where id = a.id;
+  end if;
+  update public.products set active = false, merged_into = a.id where id = b.id;
+  delete from public.alert_acks where alert_key = 'low:' || b.id;
+  perform public._refresh_acks(a.id);
+  insert into public.product_merges(user_id, from_id, into_id, factor, lot_ids, order_ids, moved_gtin, from_active)
+  values (me.id, b.id, a.id, v_factor, v_lots, v_orders, v_gtin, b.active) returning id into v_id;
+  perform public._audit('제품', a.id::text, a.name, '합치기', format('%s (%s · %s)의 재고단위 %s건 · 주문 %s건을 가져옴%s',
+    b.name, b.company, b.cat_no, coalesce(array_length(v_lots, 1), 0), coalesce(array_length(v_orders, 1), 0),
+    case when v_factor <> 1 then format(' · 1 %s = %s %s', a.unit, public._fmt_num(v_factor), b.unit) else '' end));
+  perform public._audit('제품', b.id::text, b.name, '합쳐짐', format('%s (%s · %s)에 합쳐짐', a.name, a.company, a.cat_no));
+  return v_id;
+end $$;
+
+-- 합치기 되돌리기: 옮겼던 재고단위(그 뒤 거기서 소분된 하위 포함)와 주문을 원래 제품으로 돌려놓음.
+-- 합친 뒤 그 재고단위에 생긴 입출고는 재고단위와 함께 따라감. 남긴 제품에 새로 생긴 재고단위는 그대로 남음.
+create or replace function public.unmerge_products(p_id bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare me public.profiles := public._me(); m public.product_merges; a public.products; b public.products; fam bigint[];
+begin
+  perform public._require_admin();
+  select * into m from public.product_merges where id = p_id for update;
+  if m.id is null then raise exception '합치기 기록을 찾을 수 없습니다.'; end if;
+  if m.undone_at is not null then raise exception '이미 되돌린 합치기입니다.'; end if;
+  perform 1 from public.products where id in (m.from_id, m.into_id) order by id for update;
+  select * into b from public.products where id = m.from_id;
+  select * into a from public.products where id = m.into_id;
+  if b.merged_into is distinct from a.id then raise exception '합쳐진 상태가 아닙니다.'; end if;
+  if a.merged_into is not null then
+    raise exception '남긴 제품 "%"이(가) 그 뒤 다른 제품에 합쳐졌습니다. 그 합치기를 먼저 되돌리세요.', a.name;
+  end if;
+  with recursive f(id) as (
+    select unnest(m.lot_ids)
+    union
+    select l.id from public.lots l join f on l.parent_lot_id = f.id
+  ) select coalesce(array_agg(id), '{}') into fam from f;
+  if m.factor <> 1 then
+    update public.lots set product_id = b.id, factor = factor / m.factor where id = any(fam) and product_id = a.id;
+  else
+    update public.lots set product_id = b.id,
+           unit = case when parent_lot_id is null and factor = 1 and unit = a.unit then b.unit else unit end
+     where id = any(fam) and product_id = a.id;
+  end if;
+  update public.orders set product_id = b.id,
+         unit = case when status in ('요청','주문중') and unit = a.unit then b.unit else unit end
+   where id = any(m.order_ids) and product_id = a.id;
+  if m.moved_gtin <> '' and a.gtin = m.moved_gtin then
+    update public.products set gtin = '' where id = a.id;
+    update public.products set gtin = m.moved_gtin where id = b.id;
+  end if;
+  update public.products set active = m.from_active, merged_into = null where id = b.id;
+  update public.product_merges set undone_at = now(), undone_by = me.id where id = m.id;
+  perform public._refresh_acks(a.id);
+  perform public._refresh_acks(b.id);
+  perform public._audit('제품', a.id::text, a.name, '합치기 되돌림', format('%s (%s · %s)을(를) 다시 분리', b.name, b.company, b.cat_no));
+  perform public._audit('제품', b.id::text, b.name, '합치기 되돌림', format('%s (%s · %s)에서 분리', a.name, a.company, a.cat_no));
+end $$;
+
+-- 합치기 기록 (최근 100건)
+create or replace function public.list_merges() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public._require_admin();
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('id', m.id, 'created_at', m.created_at, 'factor', m.factor,
+             'user_name', (select name from public.profiles where id = m.user_id),
+             'from', jsonb_build_object('id', b.id, 'name', b.name, 'company', b.company, 'cat_no', b.cat_no, 'unit', b.unit),
+             'into', jsonb_build_object('id', a.id, 'name', a.name, 'company', a.company, 'cat_no', a.cat_no, 'unit', a.unit),
+             'lots', coalesce(array_length(m.lot_ids, 1), 0), 'orders', coalesce(array_length(m.order_ids, 1), 0),
+             'undone_at', m.undone_at, 'undone_by', (select name from public.profiles where id = m.undone_by))
+           order by m.id desc)
+    from (select * from public.product_merges order by id desc limit 100) m
+    join public.products a on a.id = m.into_id join public.products b on b.id = m.from_id), '[]');
 end $$;
 
 -- ---------- 비밀번호 -------------------------------------------------
@@ -1629,7 +1838,8 @@ begin
   with recursive edges(a, b) as (
       select id, parent_lot_id from public.lots where product_id = v_prod and parent_lot_id is not null
       union all
-      select lot_id, child_lot_id from public.transactions where product_id = v_prod and child_lot_id is not null
+      select t.lot_id, t.child_lot_id from public.transactions t join public.lots tl on tl.id = t.lot_id
+       where tl.product_id = v_prod and t.child_lot_id is not null
       union all
       select l1.id, l2.id from public.lots l1 join public.lots l2
         on l2.product_id = l1.product_id and l2.lot_no = l1.lot_no and l2.id <> l1.id
@@ -1987,7 +2197,8 @@ declare f regprocedure;
     'create_order','place_orders','order_action','receive_order','list_orders','get_order',
     -- 관리자 (함수 안에서 관리자 검사)
     'save_location','delete_location','save_category','save_subcategory','delete_category','delete_subcategory',
-    'list_users','update_user','reset_user_password','set_setting'];
+    'list_users','update_user','reset_user_password','set_setting',
+    'merge_candidates','mark_not_same','merge_products','unmerge_products','list_merges'];
 begin
   for f in select p.oid::regprocedure from pg_proc p
            where p.pronamespace = 'public'::regnamespace and p.proname = any(api) loop

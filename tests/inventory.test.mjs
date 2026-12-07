@@ -712,3 +712,117 @@ test('DB 버전: bootstrap 이 알려 주고 사이트 코드가 기대하는 �
   t.as('pending');
   assert.equal((await t.rpc('bootstrap')).schema_version, undefined);
 });
+
+test('제품 합치기: 재고·주문이 남긴 제품으로, 기록·수량은 그대로, 예전 Cat# 는 남긴 제품으로 연결, 되돌리기', async () => {
+  const t = await setupDb();
+  const loc = await t.loc('냉장고'), loc2 = await t.loc('선반');
+  const prods = async () => t.rpc('list_products');
+  const P = async (id) => (await prods()).find((p) => p.id === id);
+  // A: 진짜 Cat# (box), B: Cat# 없이 같은 이름으로 따로 등록됨 (box) — B 를 A 에 합침
+  const a = await t.product({ name: 'Kit X', company: 'Qiagen', cat_no: 'K-1', unit: 'box', min_stock: 2 });
+  await t.db.query(`insert into public.products(category, name, company, cat_no, unit, gtin) values ('시약', 'kit  x', 'qiagen', 'NC-AAAA1111', 'box', '08801234567893')`);
+  const b = (await prods()).find((p) => p.cat_no === 'NC-AAAA1111').id;
+  await t.rpc('receive', { p: { product_id: a, lot_no: 'L1', qty: 1, location_id: loc } });
+  const bLot = Number(await t.rpc('receive', { p: { product_id: b, lot_no: 'L2', qty: 4, location_id: loc2 } }));
+  await t.rpc('consume', { p_lot: bLot, p_location: loc2, p_qty: 1, p_note: '합치기 전 사용' });
+  const ob = Number(await t.rpc('create_order', { p: { product_id: b, qty: 5 } }));
+
+  // 중복 의심 목록: 회사 + 제품명이 같은 묶음
+  let cands = await t.rpc('merge_candidates');
+  assert.deepEqual(cands.map((c) => [c.kind, c.ids, c.dismissed]), [['name', [a, b].sort((x, y) => x - y), false]]);
+  // "같은 제품 아님" → 목록에서 내려감, 취소하면 다시
+  await t.rpc('mark_not_same', { p_ids: [a, b] });
+  assert.equal((await t.rpc('merge_candidates'))[0].dismissed, true);
+  await t.rpc('mark_not_same', { p_ids: [a, b], p_undo: true });
+  assert.equal((await t.rpc('merge_candidates'))[0].dismissed, false);
+
+  // 권한·입력 검사
+  t.as('member');
+  await rejects(t.rpc('merge_products', { p_from: b, p_into: a }), /관리자만/);
+  await rejects(t.rpc('merge_candidates'), /관리자만/);
+  t.as('admin');
+  await rejects(t.rpc('merge_products', { p_from: a, p_into: a }), /서로 다른 두 제품/);
+
+  const mid = Number(await t.rpc('merge_products', { p_from: b, p_into: a }));
+  assert.equal(await t.total(a), 4);                                   // 1 + (4 - 1)
+  assert.deepEqual((await t.stockOf(a)).map((s) => [s.lot_no, Number(s.qty)]).sort(), [['L1', 1], ['L2', 3]]);
+  assert.equal((await t.stockOf(b)).length, 0);
+  const pb = await P(b);
+  assert.deepEqual([pb.active, pb.merged_into, pb.gtin], [false, a, '']);
+  assert.equal((await P(a)).gtin, '08801234567893');                   // 바코드는 남긴 제품에 없을 때만 옮김
+  assert.equal((await t.rpc('get_order', { p_id: ob })).product_id, a);
+  assert.equal(Number((await P(a)).incoming ?? 0), 0);                 // 요청 상태라 입고 예정은 아님 (주문중이면 포함)
+  assert.ok(await t.ledgerOk(), '합친 뒤에도 장부 대조 일치');
+  // 기록: 합치기 전 B 의 기록도 남긴 제품의 기록으로 보임 (기록 자체는 고치지 않음)
+  const hist = await t.rpc('list_transactions', { p_product: a });
+  assert.equal(hist.length, 3);
+  assert.ok(hist.every((h) => h.product_id === a && h.product_name === 'Kit X'));
+  assert.equal((await t.rpc('list_transactions', { p_product: b })).length, 0);
+  assert.equal(Number((await t.db.query(`select count(*) n from public.transactions where product_id = $1`, [b])).rows[0].n), 2, '원래 기록은 그대로');
+  assert.equal((await t.rpc('merge_candidates')).length, 0);
+  // 합쳐진 제품은 수정·재합치기 불가
+  await rejects(t.rpc('save_product', { p: { ...pb, id: b, active: true } }), /합쳐진 제품/);
+  await rejects(t.rpc('merge_products', { p_from: b, p_into: a }), /이미 다른 제품에 합쳐져/);
+
+  // 예전 정보로 다시 들어와도 남긴 제품으로: 엑셀(예전 Cat#, Cat# 비움), 입고(예전 id), 주문(새 품목, Cat# 비움)
+  const imp = await t.rpc('import_rows', { rows: [
+    { category: '시약', name: 'Kit X', company: 'qiagen', cat_no: 'NC-AAAA1111', unit: 'box', qty: 1, location: '선반' },
+    { category: '시약', name: 'KIT X', company: 'Qiagen', cat_no: '', unit: 'box', qty: 1, location: '선반' }] });
+  assert.equal(imp.new_products, 0);
+  await t.rpc('receive', { p: { product_id: b, qty: 1, location_id: loc } });
+  assert.equal(await t.total(a), 7);
+  const o2 = Number(await t.rpc('create_order', { p: { item_name: 'kit x', company: 'Qiagen', unit: 'box', qty: 1 } }));
+  assert.equal((await t.rpc('get_order', { p_id: o2 })).product_id, a);
+  assert.equal((await prods()).filter((p) => /kit\s*x/i.test(p.name)).length, 2, '새 제품이 더 생기지 않음');
+
+  // 되돌리기: 옮겼던 재고단위와 주문이 원래 제품으로 (합친 뒤 남긴 제품에 새로 들어온 재고는 남긴 제품에 남음)
+  const list = await t.rpc('list_merges');
+  assert.deepEqual([list[0].id, list[0].from.id, list[0].into.id, list[0].lots, list[0].orders, list[0].undone_at], [mid, b, a, 1, 1, null]);
+  await t.rpc('unmerge_products', { p_id: mid });
+  const pb2 = await P(b);
+  assert.deepEqual([pb2.active, pb2.merged_into, pb2.gtin, (await P(a)).gtin], [true, null, '08801234567893', '']);
+  assert.deepEqual((await t.stockOf(b)).map((s) => [s.lot_no, Number(s.qty)]), [['L2', 3]]);
+  assert.equal(await t.total(a), 4);
+  assert.equal((await t.rpc('get_order', { p_id: ob })).product_id, b);
+  await rejects(t.rpc('unmerge_products', { p_id: mid }), /이미 되돌린/);
+  assert.ok(await t.ledgerOk());
+  const audits = (await t.rpc('list_audit', {})).filter((x) => x.entity === '제품').map((x) => x.action);
+  for (const act of ['합치기', '합쳐짐', '합치기 되돌림']) assert.ok(audits.includes(act), `변경 이력에 ${act}`);
+});
+
+test('제품 합치기: 단위가 다르면 "1 box = 몇 pkg"로 하위 단위 재고가 됨, 큰 단위 쪽이 남아야 함, 연속 합치기', async () => {
+  const t = await setupDb();
+  const loc = await t.loc('선반');
+  const box = await t.product({ name: 'Tip', company: 'Axygen', cat_no: 'T-1', unit: 'box' });
+  const pkg = await t.product({ name: 'Tip (낱개)', company: 'Axygen', cat_no: 'T-1P', unit: 'pkg' });
+  await t.rpc('receive', { p: { product_id: box, qty: 2, location_id: loc } });
+  const pl = Number(await t.rpc('receive', { p: { product_id: pkg, lot_no: 'P1', qty: 15, location_id: loc } }));
+  const child = Number(await t.rpc('aliquot', { p_lot: pl, p_from: loc, p_src_qty: 1, p_to: loc, p_count: 5, p_unit: 'ea' }));
+  // 개수 없이, 또는 거꾸로(큰 단위를 작은 단위 제품에) 합치면 거부
+  await rejects(t.rpc('merge_products', { p_from: pkg, p_into: box }), /1 box가 몇 pkg인지/);
+  await rejects(t.rpc('merge_products', { p_from: box, p_into: pkg, p_factor: 0.1 }), /남길 제품과 합칠 제품을 바꿔서/);
+  // 진행 중인 주문이 있고 단위가 다르면 거부
+  const o = Number(await t.rpc('create_order', { p: { product_id: pkg, qty: 3 } }));
+  await rejects(t.rpc('merge_products', { p_from: pkg, p_into: box, p_factor: 10 }), /진행 중인 주문이 1건/);
+  await t.rpc('order_action', { p_id: o, p_action: 'cancel' });
+
+  const mid = Number(await t.rpc('merge_products', { p_from: pkg, p_into: box, p_factor: 10 }));
+  // 2 box + 14 pkg(=1.4 box) + 5 ea(1 pkg = 5 ea → 1 box = 50 ea → 0.1 box)
+  assert.equal(await t.total(box), 3.5);
+  const st = (await t.stockOf(box)).map((s) => [s.unit, Number(s.qty)]).sort();
+  assert.deepEqual(st, [['box', 2], ['ea', 5], ['pkg', 14]]);
+  assert.deepEqual((await t.db.query(`select unit, factor::float8 f from public.lots where id = any($1) order by id`, [[pl, child]])).rows, [{ unit: 'pkg', f: 10 }, { unit: 'ea', f: 50 }]);
+  assert.ok(await t.ledgerOk());
+  // 남긴 제품을 또 다른 제품에 합친 뒤에는 앞의 합치기를 먼저 되돌릴 수 없음 (순서대로)
+  const big = await t.product({ name: 'Tip 정품', company: 'Axygen', cat_no: 'T-1R', unit: 'box' });
+  const mid2 = Number(await t.rpc('merge_products', { p_from: box, p_into: big }));
+  assert.equal(await t.total(big), 3.5);
+  await t.rpc('receive', { p: { product_id: pkg, qty: 1, location_id: loc } });   // 두 번 합쳐진 예전 제품 → 끝까지 따라가 남긴 제품에 입고
+  assert.equal(await t.total(big), 4.5);
+  await rejects(t.rpc('unmerge_products', { p_id: mid }), /그 합치기를 먼저 되돌리세요/);
+  await t.rpc('unmerge_products', { p_id: mid2 });
+  await t.rpc('unmerge_products', { p_id: mid });
+  assert.deepEqual((await t.db.query(`select unit, factor::float8 f from public.lots where id = any($1) order by id`, [[pl, child]])).rows, [{ unit: 'pkg', f: 1 }, { unit: 'ea', f: 5 }]);
+  assert.equal(await t.total(pkg), 15);   // 14 pkg + 5 ea(= 1 pkg)
+  assert.ok(await t.ledgerOk());
+});

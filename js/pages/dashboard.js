@@ -10,6 +10,8 @@ export async function render(root) {
     store.api.rpc('list_products'), store.api.rpc('list_stock'), refreshAlertBadge(),
     store.api.rpc('list_transactions', { p_limit: 10 }), store.api.rpc('list_orders'),
   ]);
+  // 중복 의심 제품 묶음 수 (관리자만. 이전 DB 등으로 못 불러오면 표시하지 않음)
+  const dupGroups = store.me.role === 'admin' ? await store.api.rpc('merge_candidates').then((c) => new Set(c.filter((g) => !g.dismissed).map((g) => g.ids.join(','))).size, () => 0) : 0;
   if (!root.isConnected) return;   // 불러오는 사이 다른 화면으로 이동함
   const alertsFailed = alertsRaw === null;   // 경고를 불러오지 못함 ("경고 없음"으로 보이면 안 됨)
   const alerts = alertsRaw || [];
@@ -24,7 +26,8 @@ export async function render(root) {
   const byCat = categoryNames(true).map((c) => [c, active.filter((p) => p.category === c).length]);
   const urgent = alerts.filter((a) => !a.ack).slice(0, 6);
   // 정리 필요: 처음 자료를 일단 올린 뒤 채워 넣을 것 (있을 때만 표시)
-  const todo = [[active.filter((p) => isAutoCat(p.cat_no)).length, '#/products?todo=cat', 'Cat# 없는 제품', '개'], [stock.filter((s) => !s.lot_no).length, '#/stock?todo=lot', 'Lot 없는 재고', '건']].filter(([n]) => n);
+  const todo = [[active.filter((p) => isAutoCat(p.cat_no)).length, '#/products?todo=cat', 'Cat# 없는 제품', '개'], [stock.filter((s) => !s.lot_no).length, '#/stock?todo=lot', 'Lot 없는 재고', '건'],
+    [dupGroups, '#/admin?tab=merge', '중복 의심 제품', '묶음']].filter(([n]) => n);
   const stat = (href, ic, tone, label, value, foot) => `
     <a class="stat ${tone}" href="${href}">
       <span class="stat-ico">${icon(ic, 20)}</span>

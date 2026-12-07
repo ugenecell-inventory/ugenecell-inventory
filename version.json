@@ -1,7 +1,7 @@
 {
- "app": "55f2a68883",
- "schema": 1,
- "schemaHash": "56d52b08749c01a1",
+ "app": "a2043741ae",
+ "schema": 3,
+ "schemaHash": "bf65ab0bec0bf78b",
  "files": [
   "css/style.css",
   "guide.html",

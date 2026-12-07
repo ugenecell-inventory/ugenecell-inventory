@@ -1,5 +1,6 @@
 // 관리: 사용자 승인/권한, 보관위치, 설정
-import { store, esc, $, $$, fmtDateTime, modal, toast, confirmBox, locationTree, locationOptions, descendantIds, refreshBootstrap, refreshAlertBadge } from '../ui.js';
+import { store, esc, $, $$, fmtDateTime, fmtQty, modal, toast, confirmBox, locationTree, locationOptions, descendantIds, refreshBootstrap, refreshAlertBadge, isAutoCat, hashParam } from '../ui.js';
+import { attachProductPicker } from '../picker.js';
 import { displayId } from '../login-id.js';
 import { CONFIG } from '../config.js';
 import { isDemo } from '../backend.js';
@@ -11,17 +12,17 @@ export async function render(root) {
   if (store.me.role !== 'admin') { root.innerHTML = '<p class="muted">관리자만 볼 수 있습니다.</p>'; return; }
   root.innerHTML = `
     <div class="tabs">
-      <button data-tab="users">사용자</button><button data-tab="locations">보관위치</button><button data-tab="categories">분류</button><button data-tab="settings">설정</button><button data-tab="system">시스템</button>
+      <button data-tab="users">사용자</button><button data-tab="locations">보관위치</button><button data-tab="categories">분류</button><button data-tab="merge">제품 정리</button><button data-tab="settings">설정</button><button data-tab="system">시스템</button>
     </div>
     <section class="card" id="adm"></section>`;
   const show = async (t) => {
     tab = t;
     $$('.tabs button').forEach((b) => b.classList.toggle('sel', b.dataset.tab === t));
-    await ({ users, locations, categories, settings, system })[t]($('#adm'));
+    await ({ users, locations, categories, merge, settings, system })[t]($('#adm'));
   };
   $('.tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); });
   const want = new URLSearchParams(location.hash.split('?')[1] || '').get('tab');   // #/admin?tab=system (DB 갱신 알림에서 옴)
-  if (['users', 'locations', 'categories', 'settings', 'system'].includes(want)) tab = want;
+  if (['users', 'locations', 'categories', 'merge', 'settings', 'system'].includes(want)) tab = want;
   await show(tab);
 }
 
@@ -363,4 +364,152 @@ async function system(el) {
     try { await refreshBootstrap(); await system(el); toast(isDemo || store.schemaVersion === SCHEMA_VERSION ? 'DB 버전이 일치합니다.' : `아직 DB 버전 ${store.schemaVersion} 입니다. schema.sql 전체를 실행했는지 확인하세요.`, isDemo || store.schemaVersion === SCHEMA_VERSION ? 'ok' : 'error'); }
     catch (err) { toast(err.message, 'error'); e.target.disabled = false; }
   });
+}
+
+// 제품 정리: 같은 제품이 둘로 등록된 것을 하나로 합침 (중복 의심 묶음 · 직접 골라 합치기 · 합치기 기록/되돌리기)
+const MERGE_KIND = { name: '회사 · 제품명이 같음', cat: 'Cat#가 같고 회사 표기가 다름' };
+const prodLine = (p) => `<b>${esc(p.name)}</b> <span class="muted">${esc(p.company)} · ${isAutoCat(p.cat_no) ? 'Cat# 없음' : `Cat# ${esc(p.cat_no)}`} · 단위 ${esc(p.unit)}</span>`;
+
+// 합치기 확인 창: froms(합칠 제품들) → keep(남길 제품). 단위가 다르면 "1 box = 몇 pkg"를 받음
+async function openMerge(froms, keep, orders) {
+  const openOrders = (id) => orders.filter((o) => o.product_id === id && ['요청', '주문중'].includes(o.status)).length;
+  const diff = (p) => p.unit.toLowerCase() !== keep.unit.toLowerCase();
+  const done = [];
+  const ok = await modal({
+    title: '제품 합치기', submitLabel: `${froms.length > 1 ? `${froms.length}개 제품 ` : ''}합치기`, wide: true,
+    body: `
+      <div class="summary"><span class="badge green">남길 제품</span> ${prodLine(keep)}<br>
+        <span class="muted small">총 재고 ${fmtQty(keep.total)} ${esc(keep.unit)} · 재고 ${keep.lot_count}줄${keep.min_stock > 0 ? ` · 최소재고 ${fmtQty(keep.min_stock)}` : ''}</span></div>
+      ${froms.map((p) => `<div class="merge-item">
+        <div><span class="badge orange">합칠 제품</span> ${prodLine(p)}</div>
+        <div class="muted small">옮겨질 것: 재고 ${p.lot_count}줄 (총 ${fmtQty(p.total)} ${esc(p.unit)})${openOrders(p.id) ? ` · 진행 중인 주문 ${openOrders(p.id)}건` : ''}${p.gtin && !keep.gtin ? ' · 바코드' : ''}
+          ${p.min_stock > 0 ? `<br>이 제품의 최소재고(${fmtQty(p.min_stock)} ${esc(p.unit)})는 옮겨지지 않습니다. 필요하면 남길 제품의 최소재고를 고치세요.` : ''}</div>
+        ${diff(p) ? `<label class="inline unit-rel">단위가 다릅니다: 1 <b>${esc(keep.unit)}</b> = <input type="number" name="f${p.id}" min="1" step="any" required aria-label="개수"> <b>${esc(p.unit)}</b></label>
+          <div class="muted small">합칠 제품의 재고는 수량 그대로 ${esc(p.unit)} 단위로 남고, 총 재고는 ${esc(keep.unit)} 기준으로 환산됩니다. 합칠 제품의 단위(${esc(p.unit)})가 더 큰 포장이면 취소하고 남길 제품을 바꾸세요.
+            ${openOrders(p.id) ? '<br><b class="low">진행 중인 주문이 있어 합칠 수 없습니다. 주문을 먼저 입고·마감·취소하세요.</b>' : ''}</div>` : ''}
+      </div>`).join('')}
+      <ul class="list small muted">
+        <li>합칠 제품의 재고와 주문이 남길 제품으로 옮겨지고, 합칠 제품은 목록에서 숨겨집니다. Lot · 유효기간 · 위치 · 수량은 그대로입니다.</li>
+        <li>제품명 · 회사 · Cat# · 단위 · 최소재고는 남길 제품의 값을 씁니다. 예전 회사 · Cat#로 다시 입고하거나 엑셀에 적어도 남길 제품으로 들어갑니다.</li>
+        <li>입출고 기록은 고치지 않습니다. 잘못 합쳤으면 아래 <b>합치기 기록</b>에서 되돌릴 수 있습니다.</li>
+      </ul>`,
+    onSubmit: async (f) => {
+      for (const p of froms) {
+        if (done.includes(p.id)) continue;
+        try {
+          await store.api.rpc('merge_products', { p_from: p.id, p_into: keep.id, p_factor: diff(p) ? Number(f.elements[`f${p.id}`].value) : null });
+          done.push(p.id);
+        } catch (err) { throw new Error(`${done.length ? `${done.length}개는 합쳤고, ` : ''}"${p.name}"에서 멈췄습니다: ${err.message}`); }
+      }
+      return true;
+    },
+  });
+  if (ok) toast(`${froms.length}개 제품을 "${keep.name}"에 합쳤습니다.`);
+  return !!ok || done.length > 0;
+}
+
+async function merge(el) {
+  const [cands, products, merges, orders] = await Promise.all([
+    store.api.rpc('merge_candidates'), store.api.rpc('list_products'), store.api.rpc('list_merges'), store.api.rpc('list_orders')]);
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const seen = new Set();   // 같은 묶음이 두 기준에 모두 걸리면 한 번만
+  const groups = cands.filter((g) => { const k = g.ids.join(','); if (seen.has(k)) return false; seen.add(k); return true; })
+    .map((g) => ({ ...g, items: g.ids.map((id) => byId.get(id)).filter(Boolean) })).filter((g) => g.items.length > 1);
+  const open = groups.filter((g) => !g.dismissed), hidden = groups.filter((g) => g.dismissed);
+  // 남길 제품 기본값: 진짜 Cat# 가 있는 쪽, 그중 재고 줄이 많은 쪽
+  const keepDefault = (items) => [...items].sort((a, b) => isAutoCat(a.cat_no) - isAutoCat(b.cat_no) || b.lot_count - a.lot_count || a.id - b.id)[0].id;
+  const usable = products.filter((p) => p.active && !p.merged_into);
+
+  el.innerHTML = `
+    <h3>중복 의심 제품 ${open.length ? `<span class="badge orange">${open.length}묶음</span>` : ''}</h3>
+    <p class="hint">같은 제품이 둘로 등록된 것으로 보이는 묶음입니다. <b>남길 제품</b>을 고르고 <b>합치기</b>를 누르면, 나머지의 재고와 주문이 남길 제품으로 옮겨집니다.
+      이름만 같고 실제로는 다른 제품(용량 차이 등)이면 <b>같은 제품 아님</b>으로 목록에서 내리세요.</p>
+    ${open.length ? open.map((g, i) => {
+      const keep = keepDefault(g.items);
+      return `<div class="merge-group" data-g="${i}">
+        <div class="row-between"><span class="badge blue">${MERGE_KIND[g.kind]}</span>
+          <div class="row"><button class="btn sm primary" data-act="merge">합치기</button><button class="btn sm" data-act="notsame">같은 제품 아님</button></div></div>
+        <div class="table-wrap"><table class="table compact">
+          <thead><tr><th>남길 제품</th><th>합칠 제품</th><th>제품명</th><th>회사</th><th>Cat#</th><th>단위</th><th class="num">총 재고</th><th class="num">재고 줄</th></tr></thead>
+          <tbody>${g.items.map((p) => `<tr>
+            <td><input type="radio" name="keep${i}" value="${p.id}" ${p.id === keep ? 'checked' : ''} aria-label="남길 제품"></td>
+            <td><input type="checkbox" name="from" value="${p.id}" ${p.id === keep ? 'disabled' : g.items.length === 2 ? 'checked' : ''} aria-label="합칠 제품"></td>
+            <td><b>${esc(p.name)}</b></td><td>${esc(p.company)}</td><td>${isAutoCat(p.cat_no) ? '<span class="muted">없음</span>' : esc(p.cat_no)}</td><td>${esc(p.unit)}</td>
+            <td class="num">${fmtQty(p.total)}</td><td class="num">${p.lot_count}</td></tr>`).join('')}</tbody>
+        </table></div>
+        ${g.items.length > 2 ? '<div class="muted small">셋 이상인 묶음은 합칠 제품을 직접 체크하세요.</div>' : ''}
+      </div>`;
+    }).join('') : '<p class="ok-box">✔ 중복으로 보이는 제품이 없습니다.</p>'}
+    ${hidden.length ? `<details class="audit-box"><summary>"같은 제품 아님"으로 표시한 묶음 ${hidden.length}개</summary>
+      <ul class="list small">${hidden.map((g, i) => `<li>${g.items.map((p) => `${esc(p.name)} (${esc(p.company)} · ${esc(p.cat_no)})`).join(' / ')}
+        <button class="btn xs" data-restore="${i}">다시 표시</button></li>`).join('')}</ul></details>` : ''}
+
+    <h3 style="margin-top:28px">직접 골라 합치기</h3>
+    <p class="hint">이름이 조금 다르게 등록된 같은 제품처럼, 위 목록에 나오지 않는 두 제품을 합칩니다.</p>
+    <div class="grid2">
+      <label><span>합칠 제품 <small class="muted">(숨겨짐)</small></span><input id="mg-from" placeholder="제품명, 회사, Cat# 검색"></label>
+      <label>남길 제품<input id="mg-into" placeholder="제품명, 회사, Cat# 검색"></label>
+    </div>
+    <div class="form-actions start"><button class="btn primary" id="mg-go">합치기</button></div>
+
+    <h3 style="margin-top:28px">합치기 기록</h3>
+    ${merges.length ? `<div class="table-wrap"><table class="table compact">
+      <thead><tr><th>일시</th><th>합친 제품 → 남긴 제품</th><th>옮긴 것</th><th>한 사람</th><th></th></tr></thead>
+      <tbody>${merges.map((m) => `<tr class="${m.undone_at ? 'inactive' : ''}">
+        <td class="small">${fmtDateTime(m.created_at)}</td>
+        <td>${esc(m.from.name)} <span class="muted small">(${esc(m.from.company)} · ${esc(m.from.cat_no)})</span> → <b>${esc(m.into.name)}</b> <span class="muted small">(${esc(m.into.company)} · ${esc(m.into.cat_no)})</span>
+          ${Number(m.factor) !== 1 ? `<div class="muted small">1 ${esc(m.into.unit)} = ${fmtQty(m.factor)} ${esc(m.from.unit)}</div>` : ''}</td>
+        <td class="small">재고 ${m.lots}줄${m.orders ? ` · 주문 ${m.orders}건` : ''}</td><td class="small">${esc(m.user_name || '')}</td>
+        <td>${m.undone_at ? `<span class="muted small">되돌림 · ${fmtDateTime(m.undone_at)} ${esc(m.undone_by || '')}</span>` : `<button class="btn sm" data-undo="${m.id}">되돌리기</button>`}</td></tr>`).join('')}</tbody>
+    </table></div>` : '<p class="muted">아직 합친 제품이 없습니다.</p>'}`;
+
+  const again = () => merge(el);
+  // 묶음: 남길 제품을 바꾸면 합칠 제품 체크를 맞춤
+  el.querySelectorAll('.merge-group').forEach((box) => {
+    const g = open[Number(box.dataset.g)];
+    box.addEventListener('change', (e) => {
+      if (e.target.type !== 'radio') return;
+      box.querySelectorAll('input[name=from]').forEach((c) => {
+        const isKeep = c.value === e.target.value;
+        c.disabled = isKeep;
+        if (isKeep) c.checked = false; else if (g.items.length === 2) c.checked = true;
+      });
+    });
+    box.addEventListener('click', async (e) => {
+      const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
+      try {
+        if (act === 'notsame') {
+          if (!await confirmBox('같은 제품 아님', `이 ${g.items.length}개 제품을 서로 다른 제품으로 표시하고 목록에서 내립니다. 나중에 아래 "같은 제품 아님으로 표시한 묶음"에서 다시 표시할 수 있습니다.`, { label: '목록에서 내리기' })) return;
+          await store.api.rpc('mark_not_same', { p_ids: g.ids });
+          return again();
+        }
+        const keep = byId.get(Number(box.querySelector('input[type=radio]:checked')?.value));
+        const froms = [...box.querySelectorAll('input[name=from]:checked')].map((c) => byId.get(Number(c.value)));
+        if (!keep || !froms.length) { toast('남길 제품과 합칠 제품을 고르세요.', 'error'); return; }
+        if (await openMerge(froms, keep, orders)) again();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  });
+  el.querySelectorAll('[data-restore]').forEach((b) => b.addEventListener('click', async () => {
+    try { await store.api.rpc('mark_not_same', { p_ids: hidden[Number(b.dataset.restore)].ids, p_undo: true }); again(); } catch (err) { toast(err.message, 'error'); }
+  }));
+
+  // 직접 고르기
+  let from = null, into = null;
+  const pkFrom = attachProductPicker($('#mg-from'), { getProducts: () => usable.filter((p) => p.id !== into?.id), onSelect: (p) => { from = p; } });
+  attachProductPicker($('#mg-into'), { getProducts: () => usable.filter((p) => p.id !== from?.id), onSelect: (p) => { into = p; } });
+  const preset = byId.get(Number(hashParam('p')));   // 제품 상세의 "합치기"에서 옴
+  if (preset && preset.active && !preset.merged_into) { from = preset; pkFrom.set(preset); $('#mg-into').focus(); }
+  $('#mg-go').addEventListener('click', async () => {
+    if (!from || !into) { toast('합칠 제품과 남길 제품을 목록에서 고르세요.', 'error'); return; }
+    try { if (await openMerge([from], into, orders)) again(); } catch (err) { toast(err.message, 'error'); }
+  });
+
+  el.querySelectorAll('[data-undo]').forEach((b) => b.addEventListener('click', async () => {
+    const m = merges.find((x) => x.id === Number(b.dataset.undo));
+    if (!await confirmBox('합치기 되돌리기', `<b>${esc(m.from.name)}</b> (${esc(m.from.company)} · ${esc(m.from.cat_no)})을(를) <b>${esc(m.into.name)}</b>에서 다시 분리합니다.<br>
+      · 그때 옮긴 재고 ${m.lots}줄${m.orders ? `과 주문 ${m.orders}건` : ''}이 원래 제품으로 돌아갑니다.<br>
+      · 합친 뒤 그 재고에서 한 입출고는 재고와 함께 따라갑니다. 합친 뒤 남긴 제품에 새로 들어온 재고는 남긴 제품에 남습니다.`, { label: '되돌리기' })) return;
+    try { await store.api.rpc('unmerge_products', { p_id: m.id }); toast('합치기를 되돌렸습니다.'); again(); } catch (err) { toast(err.message, 'error'); }
+  }));
 }
