@@ -157,7 +157,7 @@
     <div class="card"><h4>기록</h4><p>입고 · 출고 · 이동 · 소분 · 상태변경 · 실사조정 · 폐기가 모두 남고, <b>수정·삭제할 수 없습니다.</b></p></div>
   </div>
   <h3>관리상태</h3>
-  <p><span class="badge b-gray">미개봉</span> <span class="badge b-blue">개봉</span> <span class="badge b-blue">사용중</span> <span class="badge b-purple">소분</span> <span class="badge b-orange">보류</span> <span class="badge b-red">폐기대기</span></p>
+  <p><span class="badge b-gray">미개봉</span> <span class="badge b-blue">개봉(사용중)</span> <span class="badge b-purple">소분</span> <span class="badge b-orange">보류</span> <span class="badge b-red">폐기대기</span></p>
   <h3>재고 숫자 읽는 법</h3>
   <table>
     <tr><th>사용 가능</th><td>실제로 쓸 수 있는 양. <b>만료된 것, 보류, 폐기대기는 뺍니다.</b> 재고 부족 판단과 FEFO 출고는 이 숫자 기준입니다.</td></tr>
@@ -217,8 +217,8 @@
     <tr><td>FEFO 출고</td><td>제품과 수량만 정하면 유효기간이 빠른 재고부터 자동으로 나눠 뺍니다. (재고 현황 위쪽, 대시보드, 제품 상세에 버튼)</td></tr>
     <tr><td>스캔 출고</td><td>제조사 바코드를 찍으면 해당 재고의 출고 창이 바로 열립니다. Lot까지 맞는 재고가 여러 곳이면 FEFO 출고 창이 열립니다.</td></tr>
     <tr><td>위치 이동</td><td>다른 위치로 옮깁니다. 재고 줄을 왼쪽 <b>위치 목록으로 끌어다 놓아도</b> 됩니다(PC).</td></tr>
-    <tr><td>소분</td><td>예: 1병 → 50 tube. 하위 Lot이 만들어지고 Lot 번호 · 유효기간이 이어집니다.</td></tr>
-    <tr><td>관리상태 변경</td><td>예: 미개봉 5개 중 1개를 개봉으로. 상태가 다른 재고로 나뉩니다.</td></tr>
+    <tr><td>소분</td><td>예: 1병 → 50 tube. 하위 Lot이 만들어지고 Lot 번호 · 유효기간이 이어집니다. 이미 하위 단위를 쓰는 제품(예: 1 box = 20 pkg)은 소분 단위와 개수가 미리 채워지고, 다른 개수로 넣으면 한 번 확인합니다.</td></tr>
+    <tr><td>관리상태 변경</td><td>예: 미개봉 5개 중 1개를 개봉(사용중)으로. 상태가 다른 재고로 나뉩니다.</td></tr>
     <tr><td>실사 조정</td><td>실제 수량으로 맞춥니다(사유 기록). 여러 개를 한꺼번에 맞출 때는 <a href="#count">실사</a>를 쓰세요.</td></tr>
     <tr><td>폐기</td><td>버린 수량을 뺍니다. 기록에 <b>폐기</b>로 남습니다.</td></tr>
     <tr><td>Lot 추적 · 다시 입고 · Lot 정보 수정</td><td>이 Lot의 전체 흐름 보기, 같은 제품 다시 입고, Lot 번호 · 유효기간 · 비고 수정</td></tr>

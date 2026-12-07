@@ -3,7 +3,9 @@ export const store = {
   api: null, me: null, locations: [], settings: {}, alertCount: 0, categories: [],
 };
 
-export const STATUSES = ['미개봉', '개봉', '사용중', '소분', '보류', '폐기대기'];
+export const STATUSES = ['미개봉', '개봉(사용중)', '소분', '보류', '폐기대기'];
+// 예전 이름 '개봉' · '사용중' (예전 엑셀 양식 등) → '개봉(사용중)'. DB 의 _norm_status 와 같은 규칙
+export const normStatus = (s) => (['개봉', '사용중', '개봉(사용중)', '개봉/사용중'].includes(String(s ?? '').replace(/ /g, '')) ? '개봉(사용중)' : String(s ?? '').trim());
 export const TX_TYPES = ['입고', '출고', '이동', '소분', '상태변경', '실사조정', '폐기'];
 
 export function esc(v) {
@@ -78,7 +80,7 @@ export function expiryBadge(date) {
   return esc(fmtDate(date));
 }
 export function statusBadge(s) {
-  const cls = { 미개봉: 'gray', 개봉: 'blue', 사용중: 'blue', 소분: 'purple', 보류: 'orange', 폐기대기: 'red' }[s] || 'gray';
+  const cls = { 미개봉: 'gray', '개봉(사용중)': 'blue', 소분: 'purple', 보류: 'orange', 폐기대기: 'red' }[s] || 'gray';
   return `<span class="badge ${cls}">${esc(s)}</span>`;
 }
 

@@ -1,5 +1,5 @@
 // 엑셀 일괄등록 / 내보내기
-import { store, esc, $, fmtQty, fmtDate, categoryNames, subNames, STATUSES, loadXLSX, downloadXlsx, toast, refreshBootstrap, refreshAlertBadge, locationPath, locationTree, confirmBox } from '../ui.js';
+import { store, esc, $, fmtQty, fmtDate, categoryNames, subNames, STATUSES, normStatus, loadXLSX, downloadXlsx, toast, refreshBootstrap, refreshAlertBadge, locationPath, locationTree, confirmBox } from '../ui.js';
 import { exportStock, exportProducts, exportBackup } from '../exports.js';
 import { loadExcelJS, applyFont, saveWorkbook } from '../xlsx.js';
 
@@ -95,7 +95,7 @@ export async function downloadTemplate() {
     // 자주 묻는 경우: Cat#·Lot 을 모를 때 / 같은 제품을 박스와 낱개로 / 같은 제품이 다른 위치에도 있을 때
     { category: '소모품', name: 'Microtube 1.5 mL', company: 'Eppendorf', cat_no: '', unit: 'bag', qty: 4, location: loc1, note: '예시: Cat#·Lot·유효기간을 모르면 비워 둠 (Cat#는 자동 코드)' },
     { category: '시약', name: 'DNA Extraction Kit', company: 'QIAGEN', cat_no: '51304', unit: 'box', qty: 3, status: '미개봉', location: loc0, min_stock: 2, note: '예시: 박스째 3 box' },
-    { category: '시약', name: 'DNA Extraction Kit', company: 'QIAGEN', cat_no: '51304', unit: 'box > 10 pkg', qty: 4, status: '개봉', location: loc1, note: '예시: 같은 제품의 낱개 4 pkg (1 box = 10 pkg), 다른 위치 → 한 제품의 재고로 합쳐짐' },
+    { category: '시약', name: 'DNA Extraction Kit', company: 'QIAGEN', cat_no: '51304', unit: 'box > 10 pkg', qty: 4, status: '개봉(사용중)', location: loc1, note: '예시: 같은 제품의 낱개 4 pkg (1 box = 10 pkg), 다른 위치 → 한 제품의 재고로 합쳐짐' },
   ], { color: 'FFB0BCC8', required: COLUMNS.map(([, , req], i) => (req ? i + 1 : 0)).filter(Boolean) });
   ex.getColumn(col('expiry_date')).numFmt = 'yyyy-mm-dd';
   // 5) 작성방법
@@ -113,7 +113,7 @@ export async function downloadTemplate() {
     ['하위 단위로 넣기', '단위를 "box > 10 pkg"처럼 적으면(1 box = 10 pkg) 수량은 pkg 개수로 들어갑니다. 재고 현황에는 pkg로 보이고, 총 재고·최소재고는 box로 환산됩니다(4 pkg = 0.4 box). 맨 앞 단위(box)가 제품의 기본 단위이며, 이미 있는 제품은 기본 단위와 같아야 합니다. 여러 단계도 가능: box > 10 pkg > 5 tube'],
     ['수량 (필수)', '입고 수량. 0이면 제품만 등록'],
     ['유효기간', 'YYYY-MM-DD (YYYY-MM 이면 그 달 말일로 처리)'],
-    ['관리상태', STATUSES.join(' / ') + ' (비우면 미개봉)'],
+    ['관리상태', STATUSES.join(' / ') + ' (비우면 미개봉). 예전 양식의 "개봉" · "사용중"은 "개봉(사용중)"으로 들어갑니다'],
     ['보관위치', '드롭다운에서 선택. 새 위치는 "상위 > 하위" 형식으로 입력하면 자동 생성'],
     ['최소재고', '총 재고가 이 값 이하이면 경고. 0이면 사용 안 함'],
     ['GTIN', '제조사 바코드 제품코드(선택). 입고 화면에서 스캔으로 연결해도 됩니다'],
@@ -383,6 +383,7 @@ export async function render(root) {
           const r = Object.fromEntries(COLUMNS.map(([, k]) => [k, '']));
           keys.forEach((k, i) => { if (k) r[k] = k === 'expiry_date' && typeof row[i] === 'number' ? row[i] : String(row[i] ?? '').trim(); });
           r.expiry_date = toDate(r.expiry_date);
+          r.status = normStatus(r.status);   // 예전 양식의 '개봉' · '사용중' 도 받음
           r._row = excelRow;
           if (r.qty === '') r.qty = '0';
           return r;

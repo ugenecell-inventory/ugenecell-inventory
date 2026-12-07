@@ -74,7 +74,7 @@ test('관리상태 변경: 미개봉 5 중 1 개봉 → 별도 재고단위', as
   const lot = await t.rpc('receive', { p: { product_id: pid, lot_no: 'Q1', qty: 5, location_id: a } });
   const opened = await t.rpc('change_status', { p_lot: lot, p_location: a, p_qty: 1, p_status: '개봉' });
   const rows = await t.stockOf(pid);
-  assert.deepEqual(rows.map((r) => [r.status, Number(r.qty)]).sort(), [['개봉', 1], ['미개봉', 4]]);
+  assert.deepEqual(rows.map((r) => [r.status, Number(r.qty)]).sort(), [['개봉(사용중)', 1], ['미개봉', 4]]);
   assert.notEqual(Number(opened), Number(lot));
   assert.equal(await t.total(pid), 5);
   assert.ok(await t.ledgerOk());
@@ -132,7 +132,7 @@ test('FEFO: 같은 유효기간이면 개봉된 것을 먼저 사용', async () 
   await t.rpc('change_status', { p_lot: lot, p_location: a, p_qty: 1, p_status: '개봉' });
   await t.rpc('issue_fefo', { p_product: pid, p_qty: 1 });
   const rows = await t.stockOf(pid);
-  assert.equal(rows.find((r) => r.status === '개봉'), undefined, '개봉분이 먼저 소진됨');
+  assert.equal(rows.find((r) => r.status === '개봉(사용중)'), undefined, '개봉분이 먼저 소진됨');
   assert.equal(Number(rows.find((r) => r.status === '미개봉').qty), 4);
 });
 
@@ -443,7 +443,7 @@ test('엑셀 단위 "box > 10 pkg": 하위 단위 재고로 입고, 총 재고�
   assert.equal(Number(kit.total), 3 + 0.6 + 0.5, '3 box + 6 pkg(0.6 box) + 25 tube(0.5 box)');
   const lots = (await t.db.query(`select unit, factor::float as f, status, sum(s.qty)::float as q from public.lots l join public.stock s on s.lot_id = l.id
     where l.product_id = $1 group by 1,2,3 order by 2`, [kit.id])).rows;
-  assert.deepEqual(lots, [{ unit: 'box', f: 1, status: '미개봉', q: 3 }, { unit: 'pkg', f: 10, status: '개봉', q: 6 }, { unit: 'tube', f: 50, status: '소분', q: 25 }]);
+  assert.deepEqual(lots, [{ unit: 'box', f: 1, status: '미개봉', q: 3 }, { unit: 'pkg', f: 10, status: '개봉(사용중)', q: 6 }, { unit: 'tube', f: 50, status: '소분', q: 25 }]);
   const nw = ps.find((p) => p.cat_no === 'N1');
   assert.equal(nw.unit, 'case');
   assert.equal(Number(nw.total), 0.5);
@@ -825,4 +825,78 @@ test('제품 합치기: 단위가 다르면 "1 box = 몇 pkg"로 하위 단위 �
   assert.deepEqual((await t.db.query(`select unit, factor::float8 f from public.lots where id = any($1) order by id`, [[pl, child]])).rows, [{ unit: 'pkg', f: 1 }, { unit: 'ea', f: 5 }]);
   assert.equal(await t.total(pkg), 15);   // 14 pkg + 5 ea(= 1 pkg)
   assert.ok(await t.ledgerOk());
+});
+
+test('재고 자료 초기화 SQL: 확인 문구 없이는 아무것도 안 지움, 제품·재고·기록만 지우고 사용자·보관위치·분류·설정은 유지', async () => {
+  const fs = await import('node:fs');
+  const sql = fs.readFileSync(new URL('../supabase/maintenance/reset-inventory.sql', import.meta.url), 'utf8');
+  const t = await setupDb();
+  const loc = await t.loc('냉동고 > 1칸');
+  const a = await t.product({ name: 'A', company: 'C', cat_no: 'A1' });
+  const b = await t.product({ name: 'B', company: 'C', cat_no: 'B1' });
+  const lot = Number(await t.rpc('receive', { p: { product_id: a, lot_no: 'L1', qty: 5, location_id: loc } }));
+  await t.rpc('consume', { p_lot: lot, p_location: loc, p_qty: 1 });
+  await t.rpc('aliquot', { p_lot: lot, p_from: loc, p_src_qty: 1, p_to: loc, p_count: 10, p_unit: 'tube' });
+  await t.rpc('create_order', { p: { product_id: a, qty: 3 } });
+  const st = (await t.rpc('list_stock')).filter((s) => s.location_id === loc);
+  await t.rpc('submit_stocktake', { p: { location_id: loc, items: st.map((s) => ({ lot_id: s.lot_id, location_id: loc, expected: Number(s.qty), counted: Number(s.qty) })) } });
+  await t.rpc('merge_products', { p_from: b, p_into: a });
+  await t.rpc('set_setting', { p_key: 'expiry_warn_days', p_value: 45 });
+  const count = async (tbl) => Number((await t.db.query(`select count(*) n from public.${tbl}`)).rows[0].n);
+  const keep = ['profiles', 'locations', 'categories', 'subcategories', 'settings'];
+  const before = Object.fromEntries(await Promise.all(keep.map(async (k) => [k, await count(k)])));
+  assert.ok(await count('transactions') >= 3 && await count('products') === 2);
+
+  // 확인 문구를 바꾸지 않으면 멈추고 아무것도 지우지 않음
+  await assert.rejects(t.db.exec(sql), /초기화하지 않았습니다/);
+  assert.equal(await count('products'), 2);
+
+  const res = await t.db.exec(sql.replace("v_confirm text := '아니오'", "v_confirm text := '초기화'"));
+  const report = res.at(-1).rows;
+  assert.ok(report.length >= 18 && report.every((r) => r['결과'] === '✔'), JSON.stringify(report.filter((r) => r['결과'] !== '✔')));
+  for (const tbl of ['products', 'lots', 'stock', 'transactions', 'orders', 'order_events', 'stocktakes', 'stocktake_items', 'stocktake_sessions', 'alert_acks', 'product_merges', 'product_not_same']) {
+    assert.equal(await count(tbl), 0, tbl);
+  }
+  for (const k of keep) assert.equal(await count(k), before[k], k);
+  const audits = await t.rpc('list_audit', {});
+  assert.equal(audits.filter((x) => ['제품', 'Lot'].includes(x.entity)).length, 0);
+  assert.ok(audits.some((x) => x.entity === '보관위치'), '보관위치 변경 이력은 남음');
+  assert.ok(audits.some((x) => x.action === '초기화' && /products 2/.test(x.detail)), '초기화 사실이 변경 이력에 남음');
+  // 기록 보호는 그대로: 초기화 뒤에도 앱에서는 기록을 고치거나 지울 수 없음
+  await assert.rejects(t.db.query(`delete from public.audit_log`), /수정하거나 삭제할 수 없습니다/);
+  // 초기화 뒤 바로 다시 쓸 수 있음
+  assert.equal((await t.rpc('bootstrap')).settings.expiry_warn_days, 45);
+  assert.ok(await t.ledgerOk());
+  const c = await t.product({ name: 'A', company: 'C', cat_no: 'A1' });
+  await t.rpc('receive', { p: { product_id: c, qty: 2, location_id: loc } });
+  assert.equal(await t.total(c), 2);
+  await t.db.exec((await import('node:fs')).readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8'));   // 초기화 뒤 schema.sql 재실행도 문제없음
+  assert.ok(await t.ledgerOk());
+});
+
+test('관리상태: 개봉과 사용중은 "개봉(사용중)" 하나, 예전 이름으로 들어와도 받음, 기존 자료는 갱신 때 바뀜', async () => {
+  const t = await setupDb();
+  const loc = await t.loc('선반');
+  const p = await t.product({ name: 'S', company: 'C', cat_no: 'S1' });
+  const lot = Number(await t.rpc('receive', { p: { product_id: p, lot_no: 'L', qty: 5, location_id: loc } }));
+  await t.rpc('change_status', { p_lot: lot, p_location: loc, p_qty: 1, p_status: '개봉' });
+  await t.rpc('change_status', { p_lot: lot, p_location: loc, p_qty: 1, p_status: '사용중' });      // 같은 재고단위로 합쳐짐
+  await t.rpc('receive', { p: { product_id: p, lot_no: 'L', qty: 1, location_id: loc, status: '개봉(사용중)' } });
+  await t.rpc('import_rows', { rows: [{ category: '시약', name: 'S', company: 'C', cat_no: 'S1', unit: '병', qty: 1, lot_no: 'L', status: '사용중', location: '선반' }] });
+  assert.deepEqual((await t.stockOf(p)).map((s) => [s.status, Number(s.qty)]).sort(), [['개봉(사용중)', 4], ['미개봉', 3]]);
+  const opened = (await t.stockOf(p)).find((s) => s.status === '개봉(사용중)');
+  await rejects(t.rpc('change_status', { p_lot: opened.lot_id, p_location: loc, p_qty: 1, p_status: '개봉' }), /이미 같은 상태/);
+  await rejects(t.rpc('receive', { p: { product_id: p, qty: 1, location_id: loc, status: '없는상태' } }), /lots_status_check|check constraint/);
+  // 예전 DB 의 자료(개봉 / 사용중)는 schema.sql 을 다시 실행하면 바뀜
+  await t.db.exec(`alter table public.lots drop constraint lots_status_check; update public.lots set status = '사용중' where status = '개봉(사용중)';`);
+  await t.db.exec((await import('node:fs')).readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8'));
+  assert.deepEqual([...new Set((await t.stockOf(p)).map((s) => s.status))].sort(), ['개봉(사용중)', '미개봉']);
+  assert.ok(await t.ledgerOk());
+  // 소분 창이 쓰는 단위 조회: 기본 단위와 하위 단위(재고가 0 이어도)
+  const kit = await t.product({ name: 'Kit', company: 'C', cat_no: 'K1', unit: 'box' });
+  await t.rpc('import_rows', { rows: [{ category: '시약', name: 'Kit', company: 'C', cat_no: 'K1', unit: 'box', qty: 2, location: '선반' },
+    { category: '시약', name: 'Kit', company: 'C', cat_no: 'K1', unit: 'box > 20 pkg', qty: 3, location: '선반' }] });
+  const pk = (await t.stockOf(kit)).find((s) => s.unit === 'pkg');
+  await t.rpc('consume', { p_lot: pk.lot_id, p_location: loc, p_qty: 3 });
+  assert.deepEqual((await t.rpc('product_units', { p_product: kit })).map((u) => [u.unit, Number(u.factor)]), [['box', 1], ['pkg', 20]]);
 });

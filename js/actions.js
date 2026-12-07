@@ -1,5 +1,5 @@
 // 재고 작업 대화상자 (출고/이동/소분/상태변경/실사/폐기) 및 제품 등록/수정
-import { store, refreshPurposes, esc, fmtQty, modal, toast, locationOptions, locationPath, options, categorySelects, bindCategorySelects, STATUSES, statusBadge, fmtDate, daysUntil, debounce, expiryBadge, confirmNotCounting, qtyUnit } from './ui.js';
+import { store, confirmBox, refreshPurposes, esc, fmtQty, modal, toast, locationOptions, locationPath, options, categorySelects, bindCategorySelects, STATUSES, statusBadge, fmtDate, daysUntil, debounce, expiryBadge, confirmNotCounting, qtyUnit } from './ui.js';
 import { icon } from './icons.js';
 import { attachProductPicker } from './picker.js';
 import { suggestFromBarcode, sourceNote } from './lookup.js';
@@ -52,19 +52,48 @@ export const ACTIONS = {
       ${qtyField(r, '이동 수량', r.qty)}${noteField}`,
     onSubmit: async (f, d) => (await confirmNotCounting([r.location_id, d.to])) ? api().rpc('move_stock', { p_lot: r.lot_id, p_from: r.location_id, p_to: Number(d.to), p_qty: Number(d.qty), p_note: d.note }) : false,
   }) },
-  aliquot: { label: '소분', run: (r, toId) => modal({
-    title: '소분', submitLabel: '소분',
-    body: rowSummary(r) + `
-      <p class="hint">원본에서 꺼낸 양을 새 단위로 나눠 보관합니다. 예: 1 병 → 50 tube. Lot·유효기간은 원본을 따릅니다.</p>
-      <div class="grid2">
-        ${qtyField(r, '원본에서 꺼낼 수량', 1)}
-        <label>보관할 위치<select name="to" required>${locationOptions(toId ?? r.location_id)}</select></label>
-        <label>나눈 개수<input name="count" type="number" step="any" min="0" required inputmode="decimal"></label>
-        <label>소분 단위<input name="unit" required value="tube" list="unit-list"></label>
-      </div>${noteField}`,
-    onSubmit: async (f, d) => (await confirmNotCounting([r.location_id, d.to])) ? api().rpc('aliquot', { p_lot: r.lot_id, p_from: r.location_id, p_src_qty: Number(d.qty), p_to: Number(d.to),
-      p_count: Number(d.count), p_unit: d.unit, p_note: d.note }) : false,
-  }) },
+  // 소분: 이 제품에 이미 쓰는 하위 단위가 있으면(예: box > 20 pkg) 그 단위와 개수를 미리 채운다.
+  aliquot: { label: '소분', run: async (r, toId) => {
+    const base = Number(r.factor) || 1;
+    let known = [];   // 이 줄의 단위보다 아래 단계인 단위: [{ unit, per }] (per = 이 줄 단위 1개당 개수), 가까운 단계부터
+    try {
+      const seen = new Set();
+      known = (await api().rpc('product_units', { p_product: r.product_id }))
+        .filter((u) => Number(u.factor) > base && u.unit.toLowerCase() !== String(r.unit).toLowerCase())
+        .filter((u) => !seen.has(u.unit.toLowerCase()) && seen.add(u.unit.toLowerCase()))   // 같은 단위가 여러 개수로 있으면 가까운(작은) 것
+        .map((u) => ({ unit: u.unit, per: Math.round((Number(u.factor) / base) * 1e6) / 1e6 }));
+    } catch { /* 이전 DB 등: 미리 채우지 않음 */ }
+    const perOf = (unit) => known.find((k) => k.unit.toLowerCase() === String(unit).trim().toLowerCase())?.per;
+    const def = known[0];
+    const times = (q, per) => Math.round(Number(q) * per * 1000) / 1000;
+    return modal({
+      title: '소분', submitLabel: '소분',
+      body: rowSummary(r) + `
+        <p class="hint">원본에서 꺼낸 양을 새 단위로 나눠 보관합니다. 예: 1 병 → 50 tube. Lot·유효기간은 원본을 따릅니다.
+          ${def ? `<br><b>이 제품은 1 ${esc(r.unit)} = ${fmtQty(def.per)} ${esc(def.unit)}로 쓰고 있어 미리 채웠습니다.</b>` : ''}</p>
+        <div class="grid2">
+          ${qtyField(r, '원본에서 꺼낼 수량', 1)}
+          <label>보관할 위치<select name="to" required>${locationOptions(toId ?? r.location_id)}</select></label>
+          <label>나눈 개수<input name="count" type="number" step="any" min="0" required inputmode="decimal" value="${def ? times(1, def.per) : ''}"></label>
+          <label>소분 단위<input name="unit" required value="${esc(def?.unit ?? '')}" placeholder="tube, pkg, ea …" list="${known.length ? 'aliquot-units' : 'unit-list'}"></label>
+        </div>${known.length ? `<datalist id="aliquot-units">${known.map((k) => `<option value="${esc(k.unit)}">`).join('')}</datalist>` : ''}${noteField}`,
+      onOpen: (dlg) => {
+        const f = dlg.querySelector('form');
+        let touched = false;   // 개수를 직접 고친 뒤에는 자동으로 바꾸지 않음
+        const fill = () => { const per = perOf(f.elements.unit.value); if (!touched && per && Number(f.elements.qty.value) > 0) f.elements.count.value = times(f.elements.qty.value, per); };
+        f.elements.count.addEventListener('input', () => { touched = true; });
+        f.elements.qty.addEventListener('input', fill);
+        f.elements.unit.addEventListener('input', fill);
+      },
+      onSubmit: async (f, d) => {
+        const per = perOf(d.unit), now = Number(d.count) / Number(d.qty);
+        if (per && Math.abs(now - per) > 1e-6 && !(await confirmBox('개수 확인',
+          `이 제품은 지금까지 <b>1 ${esc(r.unit)} = ${fmtQty(per)} ${esc(d.unit.trim())}</b>로 썼습니다.<br>이번에는 1 ${esc(r.unit)} = ${fmtQty(Math.round(now * 1000) / 1000)} ${esc(d.unit.trim())}로 소분합니다. 계속할까요?`, { label: '계속' }))) return false;
+        if (!(await confirmNotCounting([r.location_id, d.to]))) return false;
+        return api().rpc('aliquot', { p_lot: r.lot_id, p_from: r.location_id, p_src_qty: Number(d.qty), p_to: Number(d.to), p_count: Number(d.count), p_unit: d.unit, p_note: d.note });
+      },
+    });
+  } },
   status: { label: '관리상태 변경', run: (r) => modal({
     title: '관리상태 변경', submitLabel: '변경',
     body: rowSummary(r) + `

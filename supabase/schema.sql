@@ -58,7 +58,7 @@ create table if not exists public.lots (
   lot_no        text not null default '',
   expiry_date   date,
   status        text not null default '미개봉'
-                check (status in ('미개봉','개봉','사용중','소분','보류','폐기대기')),
+                check (status in ('미개봉','개봉(사용중)','소분','보류','폐기대기')),
   unit          text not null,                -- 이 재고단위의 단위 (소분 시 바뀜)
   factor        numeric not null default 1 check (factor > 0), -- 기본단위 1 = 이 단위 몇 개
   parent_lot_id bigint references public.lots(id),
@@ -68,6 +68,10 @@ create table if not exists public.lots (
   created_by    uuid references public.profiles(id)
 );
 create index if not exists lots_product_idx on public.lots(product_id);
+-- 관리상태 '개봉' 과 '사용중' 을 '개봉(사용중)' 하나로 통합 (FEFO 순서·사용 가능 계산이 같아 구분할 이유가 없었음)
+alter table public.lots drop constraint if exists lots_status_check;
+update public.lots set status = '개봉(사용중)' where status in ('개봉','사용중');
+alter table public.lots add constraint lots_status_check check (status in ('미개봉','개봉(사용중)','소분','보류','폐기대기'));
 
 -- 제조사 바코드(GS1) 제품코드. 바코드 스캔 시 제품 자동 선택에 사용
 alter table public.products add column if not exists gtin text not null default '';
@@ -425,6 +429,12 @@ begin
 end $$;
 
 -- 같은 속성의 재고단위가 있으면 재사용, 없으면 생성
+-- 관리상태 이름 정리: 예전 이름 '개봉' · '사용중' (엑셀의 예전 양식 등) → '개봉(사용중)'
+create or replace function public._norm_status(p text) returns text
+language sql immutable as $$
+  select case when replace(trim(coalesce(p,'')), ' ', '') in ('개봉','사용중','개봉(사용중)','개봉/사용중') then '개봉(사용중)' else trim(coalesce(p,'')) end;
+$$;
+
 create or replace function public._find_or_create_lot(
   p_product bigint, p_lot_no text, p_expiry date, p_status text, p_unit text,
   p_factor numeric, p_parent bigint, p_note text, p_received date, p_uid uuid
@@ -432,6 +442,7 @@ create or replace function public._find_or_create_lot(
 language plpgsql security definer set search_path = public as $$
 declare v_id bigint;
 begin
+  p_status := public._norm_status(p_status);
   -- 같은 제품의 재고단위 생성을 직렬화 (동시 입고 시 중복 행 방지)
   perform 1 from public.products where id = p_product for update;
   select id into v_id from public.lots
@@ -457,14 +468,14 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- FEFO(First Expired, First Out) 후보 순서:
---   유효기간 빠른 순(없음은 마지막) → 이미 개봉/사용중/소분된 것 먼저 → 입고일 → 등록순
+--   유효기간 빠른 순(없음은 마지막) → 이미 개봉(사용중)/소분된 것 먼저 → 입고일 → 등록순
 --   제외: 유효기간 지난 것, '보류'·'폐기대기' 상태
 create or replace function public._fefo_candidates(p_product bigint, p_unit text, p_location bigint)
 returns table(lot_id bigint, location_id bigint, qty numeric, lot_no text, expiry_date date, status text, unit text, rank int)
 language sql stable security definer set search_path = public as $$
   select s.lot_id, s.location_id, s.qty, l.lot_no, l.expiry_date, l.status, l.unit,
          (row_number() over (order by l.expiry_date nulls last,
-                                      case when l.status in ('사용중','개봉','소분') then 0 else 1 end,
+                                      case when l.status in ('개봉(사용중)','소분') then 0 else 1 end,
                                       l.received_date, l.id, s.location_id))::int
   from public.stock s join public.lots l on l.id = s.lot_id
   where l.product_id = p_product and l.unit = p_unit and s.qty > 0
@@ -525,7 +536,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 3 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 4 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -1139,7 +1150,7 @@ begin
   return v_child;
 end $$;
 
--- 관리상태 변경 (예: 미개봉 5개 중 1개를 '개봉'으로 분리)
+-- 관리상태 변경 (예: 미개봉 5개 중 1개를 '개봉(사용중)'으로 분리)
 create or replace function public.change_status(p_lot bigint, p_location bigint, p_qty numeric, p_status text, p_note text default '')
 returns bigint
 language plpgsql security definer set search_path = public as $$
@@ -1147,6 +1158,7 @@ declare me public.profiles := public._me(); src public.lots; v_new bigint;
 begin
   perform public._check_qty(p_qty);
   select * into src from public.lots where id = p_lot;
+  p_status := public._norm_status(p_status);
   if src.status = p_status then raise exception '이미 같은 상태입니다.'; end if;
   v_new := public._find_or_create_lot(src.product_id, src.lot_no, src.expiry_date, p_status, src.unit,
              src.factor, src.parent_lot_id, src.note, src.received_date, me.id);
@@ -1810,6 +1822,15 @@ begin
       group by purpose order by max(created_at) desc limit 40) x), '[]');
 end $$;
 
+-- 제품에 이미 쓰인 단위와 개수 (기본 단위 1 = factor 개). 소분 창이 기존 하위 단위를 미리 채우는 데 사용. 재고가 0 인 것도 포함
+create or replace function public.product_units(p_product bigint) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public._me();
+  return coalesce((select jsonb_agg(jsonb_build_object('unit', unit, 'factor', factor, 'lots', n) order by factor, n desc)
+    from (select unit, factor, count(*) as n from public.lots where product_id = p_product group by unit, factor) x), '[]');
+end $$;
+
 -- Lot 검색: Lot 번호·제품명·Cat#·회사 (재고가 0 인 지난 Lot 포함). 빈 검색어면 최근 활동순
 create or replace function public.search_lots(p_q text default '') returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -2189,7 +2210,7 @@ declare f regprocedure;
     'bootstrap','update_my_name','change_my_password','list_categories','list_people','list_purposes',
     -- 재고·제품
     'list_products','list_stock','save_product','link_gtin','receive','consume','move_stock','aliquot','change_status',
-    'adjust_stock','fefo_plan','issue_fefo','update_lot','search_lots','lot_trace','import_rows',
+    'adjust_stock','fefo_plan','issue_fefo','update_lot','search_lots','lot_trace','import_rows','product_units',
     -- 기록·경고·실사
     'list_transactions','list_audit','get_alerts','ack_alert','unack_alert','ledger_check',
     'submit_stocktake','begin_stocktake','end_stocktake','active_stocktakes','list_stocktakes','get_stocktake','list_stocktake_items',
