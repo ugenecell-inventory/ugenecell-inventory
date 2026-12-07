@@ -494,6 +494,10 @@ $$;
 
 -- ---------- 조회 RPC ------------------------------------------------
 
+-- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
+-- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
+create or replace function public._schema_version() returns int language sql immutable as $$ select 1 $$;
+
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare me public.profiles;
@@ -509,7 +513,8 @@ begin
         'last_count', (select max(st.created_at) from public.stocktakes st where public.locations.id = any(st.location_ids)))
         order by sort_order, name) from public.locations), '[]'),
     'settings', coalesce((select jsonb_object_agg(key, value) from public.settings), '{}'),
-    'categories', public._categories_json()
+    'categories', public._categories_json(),
+    'schema_version', public._schema_version()
   );
 end $$;
 
@@ -643,17 +648,47 @@ begin
   perform public._audit('제품', p_product::text, old.name, '바코드 연결', 'GTIN: ' || coalesce(nullif(old.gtin,''), '(없음)') || ' → ' || g);
 end $$;
 
+-- Cat# 없는 제품의 자동 코드. 같은 회사 안에서 겹치지 않게 만든다
+create or replace function public._auto_cat_no(p_company text) returns text
+language plpgsql security definer set search_path = public as $$
+declare v_code text;
+begin
+  loop
+    v_code := 'NC-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
+    exit when not exists (select 1 from public.products where company = trim(p_company) and cat_no = v_code);
+  end loop;
+  return v_code;
+end $$;
+
+-- Cat# 규칙 (입고 · 주문 · 제품 · 바코드 등록 · 엑셀 공통, 화면마다 따로 두지 않음)
+--   Cat# 있음: 회사 + Cat# 가 같으면 같은 제품
+--   Cat# 비움: 자동 코드(NC-)를 붙임. 단, 회사 + 제품명(대소문자·띄어쓰기 무시)이 같은 제품이 이미 있으면
+--              새로 만들지 않음 (엑셀·주문은 그 제품에 연결, 제품 등록 화면은 오류로 알려 줌)
 create or replace function public.save_product(p jsonb) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare me public.profiles := public._me(); v_id bigint; old public.products; v_cat text; v_sub text; v_detail text;
+  v_catno text := trim(coalesce(p->>'cat_no','')); v_n int; v_cats text;
 begin
-  if coalesce(trim(p->>'name'),'') = '' or coalesce(trim(p->>'company'),'') = ''
-     or coalesce(trim(p->>'cat_no'),'') = '' or coalesce(trim(p->>'unit'),'') = '' then
-    raise exception '제품명, 회사, Cat#, 단위는 필수입니다.';
+  if coalesce(trim(p->>'name'),'') = '' or coalesce(trim(p->>'company'),'') = '' or coalesce(trim(p->>'unit'),'') = '' then
+    raise exception '제품명, 회사, 단위는 필수입니다.';
   end if;
   if (p->>'id') is not null then
     select * into old from public.products where id = (p->>'id')::bigint for update;
     if old.id is null then raise exception '제품을 찾을 수 없습니다.'; end if;
+  end if;
+  if v_catno = '' then
+    if old.id is not null and old.cat_no like 'NC-%' then
+      v_catno := old.cat_no;   -- 자동 코드 제품을 수정하면서 Cat# 칸을 비워 둔 경우: 그대로
+    else
+      if old.id is null then
+        select count(*), string_agg(cat_no, ', ' order by cat_no) into v_n, v_cats from public.products
+         where public._norm_key(company) = public._norm_key(p->>'company') and public._norm_key(name) = public._norm_key(p->>'name');
+        if v_n > 0 then
+          raise exception '회사·제품명이 같은 제품이 이미 있습니다 (Cat# %). 그 제품을 선택하거나, 다른 제품이면 Cat#를 적어 주세요.', v_cats;
+        end if;
+      end if;
+      v_catno := public._auto_cat_no(p->>'company');
+    end if;
   end if;
   -- 분류 / 세부분류 확인 (세부분류는 선택)
   v_cat := coalesce(nullif(trim(p->>'category'),''), old.category, '기타');
@@ -670,17 +705,17 @@ begin
   begin
     if old.id is null then
       insert into public.products(category, subcategory, name, company, cat_no, unit, spec, cas_no, hazard, description, min_stock, note, created_by, gtin)
-      values (v_cat, v_sub, trim(p->>'name'), trim(p->>'company'), trim(p->>'cat_no'), trim(p->>'unit'),
+      values (v_cat, v_sub, trim(p->>'name'), trim(p->>'company'), v_catno, trim(p->>'unit'),
               coalesce(p->>'spec',''), coalesce(p->>'cas_no',''), coalesce(p->>'hazard',''), coalesce(p->>'description',''),
               coalesce(nullif(p->>'min_stock','')::numeric, 0), coalesce(p->>'note',''), me.id, public._norm_gtin(p->>'gtin'))
       returning id into v_id;
       perform public._audit('제품', v_id::text, trim(p->>'name'), '등록',
-        concat_ws(' · ', v_cat || coalesce(' > ' || v_sub, ''), trim(p->>'company'), trim(p->>'cat_no'), trim(p->>'unit')));
+        concat_ws(' · ', v_cat || coalesce(' > ' || v_sub, ''), trim(p->>'company'), v_catno, trim(p->>'unit')));
     else
       v_id := old.id;
       update public.products set
         category = v_cat, subcategory = v_sub, name = trim(p->>'name'), company = trim(p->>'company'),
-        cat_no = trim(p->>'cat_no'), unit = trim(p->>'unit'), spec = coalesce(p->>'spec',''),
+        cat_no = v_catno, unit = trim(p->>'unit'), spec = coalesce(p->>'spec',''),
         gtin = case when p ? 'gtin' then public._norm_gtin(p->>'gtin') else gtin end,
         cas_no = coalesce(p->>'cas_no',''), hazard = coalesce(p->>'hazard',''),
         description = coalesce(p->>'description',''), min_stock = coalesce(nullif(p->>'min_stock','')::numeric, 0),
@@ -700,7 +735,7 @@ begin
     end if;
   exception when unique_violation then
     if sqlerrm like '%gtin%' then raise exception '이 바코드(GTIN %)는 이미 다른 제품에 연결되어 있습니다.', p->>'gtin'; end if;
-    raise exception '같은 회사 + Cat# 제품이 이미 있습니다: % / %', p->>'company', p->>'cat_no';
+    raise exception '같은 회사 + Cat# 제품이 이미 있습니다: % / %', p->>'company', v_catno;
   end;
   return v_id;
 end $$;
@@ -750,17 +785,30 @@ language sql immutable as $$ select case when v is null then '-' else trim(trail
 create or replace function public.create_order(p jsonb) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare me public.profiles := public._me(); prod public.products; v_id bigint; v_qty numeric := nullif(p->>'qty','')::numeric; v_cat text;
+  v_catno text := trim(coalesce(p->>'cat_no','')); v_n int; v_pid bigint; v_cats text;
 begin
   perform public._check_qty(v_qty);
   if nullif(p->>'product_id','') is not null then
     select * into prod from public.products where id = (p->>'product_id')::bigint;
     if prod.id is null then raise exception '제품을 찾을 수 없습니다.'; end if;
   else
-    if coalesce(trim(p->>'item_name'),'') = '' or coalesce(trim(p->>'company'),'') = ''
-       or coalesce(trim(p->>'cat_no'),'') = '' or coalesce(trim(p->>'unit'),'') = '' then
-      raise exception '새 품목은 제품명, 회사, Cat#, 단위가 필요합니다.';
+    if coalesce(trim(p->>'item_name'),'') = '' or coalesce(trim(p->>'company'),'') = '' or coalesce(trim(p->>'unit'),'') = '' then
+      raise exception '새 품목은 제품명, 회사, 단위가 필요합니다.';
     end if;
-    select * into prod from public.products where company = trim(p->>'company') and cat_no = trim(p->>'cat_no');
+    if v_catno <> '' then
+      select * into prod from public.products where company = trim(p->>'company') and cat_no = v_catno;
+    else
+      -- Cat# 비움 (save_product 와 같은 규칙): 회사 + 제품명이 같은 제품이 1개면 그 제품의 주문, 없으면 자동 코드, 여러 개면 오류
+      select count(*), min(id), string_agg(cat_no, ', ' order by cat_no) into v_n, v_pid, v_cats from public.products
+       where public._norm_key(company) = public._norm_key(p->>'company') and public._norm_key(name) = public._norm_key(p->>'item_name');
+      if v_n > 1 then
+        raise exception '회사·제품명이 같은 제품이 %개 있습니다 (Cat# %). 목록에서 그 제품을 고르거나 Cat#를 적어 주세요.', v_n, v_cats;
+      elsif v_n = 1 then
+        select * into prod from public.products where id = v_pid;
+      else
+        v_catno := public._auto_cat_no(p->>'company');
+      end if;
+    end if;
   end if;
   -- 분류: 지정이 없으면 첫 번째 분류. 없는 분류로 저장되면 나중에 입고(제품 자동 등록)가 막힘
   v_cat := coalesce(prod.category, nullif(trim(p->>'category'),''));
@@ -772,7 +820,7 @@ begin
   values (prod.id,
           v_cat,
           coalesce(prod.name, trim(p->>'item_name')), coalesce(prod.company, trim(p->>'company')),
-          coalesce(prod.cat_no, trim(p->>'cat_no')), coalesce(prod.unit, trim(p->>'unit')),
+          coalesce(prod.cat_no, v_catno), coalesce(prod.unit, trim(p->>'unit')),
           coalesce(prod.spec, coalesce(p->>'spec','')), v_qty, v_qty,
           coalesce(nullif(p->>'urgency',''), '보통'), coalesce(p->>'reason',''), coalesce(p->>'vendor',''),
           coalesce(p->>'note',''), me.id)
@@ -1262,10 +1310,7 @@ begin
           raise exception '회사·제품명이 같은 제품이 %개 있습니다 (Cat# %). 어느 제품인지 Cat#를 적어 주세요.', v_n, v_cats;
         end if;
         if v_prod is null then
-          loop   -- 자동 코드 (입고 화면의 "Cat# 없음"과 같은 NC- 형식)
-            v_code := 'NC-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
-            exit when not exists (select 1 from public.products where company = trim(r->>'company') and cat_no = v_code);
-          end loop;
+          v_code := public._auto_cat_no(r->>'company');
           r := r || jsonb_build_object('cat_no', v_code);
         end if;
       end if;

@@ -37,3 +37,17 @@ test('로그인 화면과 비밀번호 변경이 변환을 거친다', () => {
   assert.match(app, /p_current: authPw\(current\), p_new: authPw\(d\.new_pw\)/);
   assert.doesNotMatch(app, /type="email"/);
 });
+
+test('버전 알림: 화면이 예전 코드면 새로고침 먼저, 그다음 DB 갱신, 체험 모드는 DB 알림 없음', async () => {
+  const { versionState } = await import('../js/version-check.js');
+  const base = { latest: { app: 'aaa' }, appVersion: 'aaa', schemaVersion: 3, dbVersion: 3, demo: false };
+  assert.equal(versionState(base), 'ok');
+  assert.equal(versionState({ ...base, dbVersion: 0 }), 'db-old');                       // 이전 DB (버전 정보 없음)
+  assert.equal(versionState({ ...base, dbVersion: 2 }), 'db-old');
+  assert.equal(versionState({ ...base, latest: { app: 'bbb' }, dbVersion: 2 }), 'site-old'); // 둘 다면 새로고침 먼저
+  assert.equal(versionState({ ...base, dbVersion: 4 }), 'ok');                           // 사이트는 최신, DB 만 더 최신: 알림 없음
+  assert.equal(versionState({ ...base, latest: null, dbVersion: 4 }), 'site-old');       // 최신 버전을 못 읽었는데 DB 가 더 최신 → 화면이 예전 코드
+  assert.equal(versionState({ ...base, latest: null, dbVersion: 2 }), 'db-old');
+  assert.equal(versionState({ ...base, demo: true, dbVersion: 0 }), 'ok');
+  assert.equal(versionState({ ...base, demo: true, latest: { app: 'bbb' } }), 'site-old');
+});

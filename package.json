@@ -4,6 +4,8 @@
   "type": "module",
   "description": "UGENECELL 재고관리 시스템 - DB 로직 테스트용 (웹앱 자체는 빌드 없이 동작)",
   "scripts": {
+    "stamp": "node tools/stamp.mjs",
+    "pretest": "node tools/stamp.mjs",
     "test": "node --test tests/*.test.mjs",
     "test:concurrency": "node tests/concurrency.mjs",
     "serve": "python -m http.server 5500"

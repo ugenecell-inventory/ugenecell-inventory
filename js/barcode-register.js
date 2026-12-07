@@ -92,7 +92,7 @@ export async function bulkBarcodeRegister() {
           ? `<td colspan="4" data-label="연결할 제품"><input data-f="link" placeholder="제품명·Cat# 검색" value="${esc(r.linkLabel || '')}"></td>`
           : `<td data-label="제품명 *"><input data-f="name" value="${esc(r.name)}"></td>
              <td data-label="회사 *"><input data-f="company" value="${esc(r.company)}" list="bb-company"></td>
-             <td data-label="Cat# *"><input data-f="cat_no" value="${esc(r.cat_no)}"></td>
+             <td data-label="Cat#"><input data-f="cat_no" value="${esc(r.cat_no)}" placeholder="없으면 비움"></td>
              <td data-label="단위 · 분류 *"><div class="row"><input data-f="unit" value="${esc(r.unit)}" list="unit-list" placeholder="단위" class="unit-in"><select data-f="category">${options(cats, r.category)}</select></div></td>`}
         <td class="card-actions"><div class="actions"><button type="button" class="btn sm" data-gs1="${i}">GS1</button><button type="button" class="btn sm" data-del="${i}">빼기</button></div>
           ${r.error ? `<div class="low small">${esc(r.error)}</div>` : ''}</td>
@@ -102,7 +102,7 @@ export async function bulkBarcodeRegister() {
     const n = rows.filter((r) => r.status === 'new').length;
     dlgRef.querySelector('#bb-count').textContent = `새 바코드 ${n}건 · 이미 등록 ${rows.length - n}건`;
     dlgRef.querySelector('#bb-body').innerHTML = rows.length
-      ? `<div class="table-wrap"><table class="table compact cardify bb-table"><thead><tr><th>바코드(GTIN)</th><th>제품명 *</th><th>회사 *</th><th>Cat# *</th><th>단위 · 분류 *</th><th></th></tr></thead>
+      ? `<div class="table-wrap"><table class="table compact cardify bb-table"><thead><tr><th>바코드(GTIN)</th><th>제품명 *</th><th>회사 *</th><th>Cat#</th><th>단위 · 분류 *</th><th></th></tr></thead>
           <tbody>${rows.map(row).join('')}</tbody></table></div>`
       : '<p class="muted center">아직 찍은 바코드가 없습니다. 위 칸에 스캐너로 찍거나 [연속 스캔]을 누르세요.</p>';
     dlgRef.querySelectorAll('[data-f=link]').forEach((inp) => {
@@ -158,8 +158,8 @@ export async function bulkBarcodeRegister() {
             if (!r.linkId) throw new Error('연결할 제품을 고르세요.');
             await api().rpc('link_gtin', { p_product: r.linkId, p_gtin: r.gtin });
           } else {
-            if (!r.name?.trim() || !r.company?.trim() || !r.cat_no?.trim() || !r.unit?.trim()) throw new Error('제품명·회사·Cat#·단위를 입력하세요.');
-            await api().rpc('save_product', { p: { name: r.name.trim(), company: r.company.trim(), cat_no: r.cat_no.trim(), unit: r.unit.trim(), category: r.category, gtin: r.gtin } });
+            if (!r.name?.trim() || !r.company?.trim() || !r.unit?.trim()) throw new Error('제품명·회사·단위를 입력하세요. (Cat#는 없으면 비워 두면 자동 코드)');
+            await api().rpc('save_product', { p: { name: r.name.trim(), company: r.company.trim(), cat_no: (r.cat_no || '').trim(), unit: r.unit.trim(), category: r.category, gtin: r.gtin } });
           }
           r.status = 'done'; ok++;
         } catch (err) { r.error = err.message; fail++; }

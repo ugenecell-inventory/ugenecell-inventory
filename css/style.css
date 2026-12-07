@@ -525,3 +525,7 @@ label.unit-rel { flex-direction: row; align-items: center; gap: 6px; font-weight
 label.unit-rel input { width: 84px; height: 30px; padding: 0 8px; }
 label.unit-rel select { height: 30px; padding: 0 6px; }
 .table.only-err tbody tr:not(.err) { display: none; }
+
+/* 버전 알림 띠 (새 버전 있음 / DB 갱신 필요) */
+.sys-banner { background: var(--orange-soft); color: var(--orange); padding: 8px 16px; font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--orange); }
+.sys-banner .btn { text-decoration: none; }

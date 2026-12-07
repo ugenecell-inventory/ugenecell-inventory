@@ -208,10 +208,10 @@ export async function render(root) {
       if (!(await confirmNotCounting([f.location_id.value]))) return;
       if (mode === 'new') {
         const name = f.n_name.value.trim(), unit = f.n_unit.value.trim(), company = f.n_company.value.trim();
-        let cat = f.n_cat_no.value.trim();
+        let cat = f.n_cat_no.value.trim();   // 비어 있으면 DB 가 자동 코드(NC-)를 붙임
         if (!name || !unit || !company) throw new Error('새 제품의 제품명, 단위, 회사를 입력하세요.');
         if (!cat && !f.n_nocat.checked) throw new Error('Cat#를 입력하거나 "Cat# 없음"을 체크하세요.');
-        if (!cat) cat = 'NC-' + Date.now().toString(36).toUpperCase();
+        if (!cat && !(store.schemaVersion >= 1)) cat = 'NC-' + Date.now().toString(36).toUpperCase();   // DB 갱신 전(빈 Cat# 를 받지 못하는 이전 DB)에도 끊기지 않게
         const id = Number(await store.api.rpc('save_product', { p: {
           category: f.n_category.value, subcategory: f.n_subcategory.value, name, unit, company, cat_no: cat, spec: f.n_spec.value.trim(), gtin: pendingGtin || undefined } }));
         await loadProducts();

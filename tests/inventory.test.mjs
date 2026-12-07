@@ -656,3 +656,59 @@ test('재고: 총 재고 / 사용 가능(만료·보류·폐기대기 제외) / 
   low = (await t.rpc('get_alerts')).find((a) => a.kind === 'low' && a.product_id === p);
   assert.equal(low, undefined);
 });
+
+test('Cat# 규칙은 한 곳(DB): 제품 등록·주문·엑셀 모두 비우면 자동 코드, 이름이 같은 제품이 있으면 새로 만들지 않음', async () => {
+  const t = await setupDb();
+  const products = async () => t.rpc('list_products');
+  // 제품 등록(입고 화면의 새 제품, 제품 메뉴, 바코드 사전 등록이 모두 이 함수를 씀): Cat# 없이 등록 → NC- 자동 코드
+  const a = await t.product({ name: 'Buffer A', company: 'Sigma' });
+  const pa = (await products()).find((p) => p.id === a);
+  assert.match(pa.cat_no, /^NC-[0-9A-F]{8}$/);
+  // 같은 회사·제품명(대소문자·띄어쓰기 무시)을 Cat# 없이 또 등록 → 중복을 만들지 않고 알려 줌
+  await rejects(t.product({ name: 'buffer  a', company: 'sigma' }), /이미 있습니다 \(Cat# NC-/);
+  // Cat# 를 적으면 다른 제품으로 등록됨 (엑셀과 같은 규칙)
+  const a2 = await t.product({ name: 'Buffer A', company: 'Sigma', cat_no: 'B-100' });
+  assert.notEqual(a2, a);
+  await rejects(t.product({ name: 'x', company: 'y', unit: '' }), /제품명, 회사, 단위는 필수/);
+  // 수정: 자동 코드 제품에서 Cat# 칸을 비워 둬도 코드가 바뀌지 않음, 진짜 Cat# 를 넣으면 바뀜
+  await t.rpc('save_product', { p: { ...pa, id: a, cat_no: '', spec: '1 L' } });
+  assert.equal((await products()).find((p) => p.id === a).cat_no, pa.cat_no);
+  await t.rpc('save_product', { p: { ...pa, id: a, cat_no: 'S-777' } });
+  assert.equal((await products()).find((p) => p.id === a).cat_no, 'S-777');
+  // 진짜 Cat# 를 지우면 자동 코드로
+  await t.rpc('save_product', { p: { ...pa, id: a, cat_no: '' } });
+  assert.match((await products()).find((p) => p.id === a).cat_no, /^NC-/);
+
+  // 주문의 새 품목: Cat# 없이 → 이름이 같은 제품이 없으면 자동 코드로 주문, 입고하면 그 코드의 제품이 생김
+  const o1 = Number(await t.rpc('create_order', { p: { item_name: 'New Enzyme', company: 'NEB', unit: 'vial', qty: 2 } }));
+  const ord1 = await t.rpc('get_order', { p_id: o1 });
+  assert.match(ord1.cat_no, /^NC-[0-9A-F]{8}$/);
+  assert.equal(ord1.product_id, null);
+  const loc = await t.loc('냉동고');
+  await t.rpc('receive_order', { p_order: o1, p: { qty: 2, location_id: loc } });
+  const enz = (await products()).find((p) => p.name === 'New Enzyme');
+  assert.equal(enz.cat_no, ord1.cat_no);
+  // 이름이 같은 제품이 1개 있으면 그 제품의 주문으로 연결 (새 제품을 또 만들지 않음)
+  const o2 = Number(await t.rpc('create_order', { p: { item_name: 'new enzyme', company: 'NEB', unit: 'vial', qty: 1 } }));
+  assert.equal((await t.rpc('get_order', { p_id: o2 })).product_id, enz.id);
+  // 여러 개면 어느 것인지 알 수 없으므로 오류
+  await rejects(t.rpc('create_order', { p: { item_name: 'Buffer A', company: 'Sigma', unit: '병', qty: 1 } }), /2개 있습니다/);
+  await rejects(t.rpc('create_order', { p: { item_name: 'x', qty: 1 } }), /새 품목은 제품명, 회사, 단위/);
+  // 엑셀도 같은 형식의 코드
+  await t.rpc('import_rows', { rows: [{ category: '소모품', name: 'Tube X', company: 'E', cat_no: '', unit: 'bag', qty: 1, location: '냉동고' }] });
+  assert.match((await products()).find((p) => p.name === 'Tube X').cat_no, /^NC-[0-9A-F]{8}$/);
+  assert.ok(await t.ledgerOk());
+});
+
+test('DB 버전: bootstrap 이 알려 주고 사이트 코드가 기대하는 버전과 같음, 버전 파일이 현재 내용과 맞음', async () => {
+  const t = await setupDb();
+  const { SCHEMA_VERSION, APP_VERSION } = await import('../js/version.js');
+  const { check, schemaVersion } = await import('../tools/stamp.mjs');
+  assert.equal((await t.rpc('bootstrap')).schema_version, SCHEMA_VERSION);
+  assert.equal(schemaVersion(), SCHEMA_VERSION);
+  assert.match(APP_VERSION, /^[0-9a-f]{10}$/);
+  assert.deepEqual(check(), [], 'npm run stamp 을 실행하세요 (npm test 는 자동으로 실행함)');
+  // 승인 대기 계정에는 버전을 포함한 아무 자료도 주지 않음
+  t.as('pending');
+  assert.equal((await t.rpc('bootstrap')).schema_version, undefined);
+});

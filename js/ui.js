@@ -200,6 +200,8 @@ export function options(list, selected, blank) {
 export async function refreshBootstrap() {
   const b = await store.api.rpc('bootstrap');
   store.me = b.me; store.locations = b.locations || []; store.settings = b.settings || {}; store.categories = b.categories || [];
+  store.schemaVersion = Number(b.schema_version ?? 0);   // 이전 DB 는 이 값이 없음 → 0
+  globalThis.dispatchEvent?.(new Event('bootstrap'));
   return b;
 }
 

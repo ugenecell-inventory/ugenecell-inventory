@@ -230,7 +230,7 @@ export function productForm(p = {}) {
     <label>제품명 *<input name="name" required value="${esc(p.name || '')}"></label>
     <div class="grid2">
       <label><span>회사 * <small class="muted">(시료: 출처)</small></span><input name="company" required value="${esc(p.company || '')}" list="company-list"></label>
-      <label><span>Cat# * <small class="muted">(시료: 내부코드)</small></span><input name="cat_no" required value="${esc(p.cat_no || '')}"></label>
+      <label><span>Cat# <small class="muted">(시료: 내부코드 · 없으면 비워 두면 자동 코드)</small></span><input name="cat_no" value="${esc(p.cat_no || '')}" placeholder="없으면 비워 두세요"></label>
       <label>규격/농도/용량<input name="spec" value="${esc(p.spec || '')}" placeholder="예: 5 mL, 10 µM, 96/rack"></label>
       <label><span>최소재고 <small class="muted">(이하 시 경고, 0=사용안함)</small></span><input name="min_stock" type="number" step="any" min="0" value="${p.min_stock ?? 0}"></label>
       <label>CAS No.<input name="cas_no" value="${esc(p.cas_no || '')}"></label>

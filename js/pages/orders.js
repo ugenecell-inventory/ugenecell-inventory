@@ -93,9 +93,9 @@ export async function openOrderRequest(preset = {}) {
         if (!product) throw new Error('목록에서 제품을 선택하세요. 목록에 없으면 "새 품목"을 고르세요.');
         p.product_id = product.id;
       } else {
-        let cat = (d.cat_no || '').trim();
+        let cat = (d.cat_no || '').trim();   // 비어 있으면 DB 가 자동 코드(NC-)를 붙이거나, 이름이 같은 제품에 연결
         if (!cat && !d.nocat) throw new Error('Cat#를 입력하거나 "Cat# 없음"을 체크하세요.');
-        if (!cat) cat = 'NC-' + Date.now().toString(36).toUpperCase();   // 입고 화면과 같은 자동 코드
+        if (!cat && !(store.schemaVersion >= 1)) cat = 'NC-' + Date.now().toString(36).toUpperCase();   // DB 갱신 전(이전 DB)에도 끊기지 않게
         Object.assign(p, { item_name: d.item_name, company: d.company, cat_no: cat, unit: d.unit, spec: d.spec, category: d.category });
       }
       return api().rpc('create_order', { p });

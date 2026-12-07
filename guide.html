@@ -151,7 +151,7 @@
 <section id="basics">
   <h2><span class="no">2</span>기본 개념</h2>
   <div class="grid">
-    <div class="card"><h4>제품</h4><p>회사 + Cat#로 구분되는 품목. 분류(시약·소모품·시료·기타)와 세부분류, 단위, 최소재고를 가집니다.</p></div>
+    <div class="card"><h4>제품</h4><p>회사 + Cat#로 구분되는 품목. 분류(시약·소모품·시료·기타)와 세부분류, 단위, 최소재고를 가집니다. Cat#가 없으면 어느 화면에서든 비워 두면 <code>NC-</code> 자동 코드가 붙고, 회사 + 제품명이 같은 제품이 이미 있으면 새로 만들지 않고 알려 줍니다.</p></div>
     <div class="card"><h4>Lot (재고단위)</h4><p>같은 제품이라도 <b>Lot · 유효기간 · 관리상태</b>가 다르면 따로 관리됩니다.</p></div>
     <div class="card"><h4>보관위치</h4><p><code>냉동고 -20℃ › 2칸 › 박스 A</code>처럼 계층으로 관리합니다.</p></div>
     <div class="card"><h4>기록</h4><p>입고 · 출고 · 이동 · 소분 · 상태변경 · 실사조정 · 폐기가 모두 남고, <b>수정·삭제할 수 없습니다.</b></p></div>
@@ -183,7 +183,7 @@
     <tr><td><span class="menu">주문</span></td><td>주문 요청 → 발주 → 입고까지</td></tr>
     <tr><td><span class="menu">경고함</span></td><td>유효기간 만료 · 임박, 재고 부족</td></tr>
     <tr><td><span class="menu">엑셀</span></td><td>일괄등록, 현재 재고 · 제품 목록 · 전체 자료 내보내기</td></tr>
-    <tr><td><span class="menu">관리</span></td><td>(관리자만) 사용자 · 보관위치 · 분류 · 설정</td></tr>
+    <tr><td><span class="menu">관리</span></td><td>(관리자만) 사용자 · 보관위치 · 분류 · 설정 · 시스템(버전 · DB 갱신)</td></tr>
   </table>
 </section>
 
@@ -377,6 +377,12 @@
     <li><b>유효기간 임박 경고 기준(일)</b>: 기본 30일.</li>
     <li><span class="btn">장부 대조 실행</span>: 모든 기록을 처음부터 다시 합산해 현재 재고와 맞는지 검사합니다. 정상이면 항상 "일치"입니다.</li>
   </ul>
+  <h3>시스템 (버전 · DB 갱신)</h3>
+  <ul>
+    <li>사이트에 새 기능이 올라온 뒤 화면 위에 <b>DB 갱신이 필요합니다</b>가 뜨면, 관리자가 <span class="menu">관리 › 시스템</span>에서 갱신합니다. 그 전에는 새 기능이 동작하지 않거나 오류가 날 수 있습니다.</li>
+    <li>순서: <span class="btn">schema.sql 전체 복사</span> → <span class="btn">Supabase SQL Editor 열기</span>에 붙여 넣고 Run → <span class="btn">다시 확인</span>. 회사 PC가 아니어도 이 화면만으로 할 수 있고, 여러 번 실행해도 자료는 그대로입니다.</li>
+    <li>같은 화면에서 사이트 버전과 DB 버전이 맞는지 볼 수 있습니다.</li>
+  </ul>
   <h3>주문 정정 · 삭제</h3>
   <p>주문의 <span class="btn">정정</span>에서 수량 · 단위 · 요청자 · 발주자 · 구매처 · 단가 · 도착 예정일을 고칩니다(사유 필수, 진행 이력에 기록). 입고 기록이 없는 주문은 삭제할 수 있습니다.</p>
 </section>
@@ -414,7 +420,7 @@
     <dt>실사 중에 다른 기기로 옮겨서 계속할 수 있나요?</dt>
     <dd>아니요. 진행 중인 실사는 시작한 기기의 브라우저에만 저장됩니다.</dd>
     <dt>화면이 이상하거나 최신 기능이 안 보입니다.</dt>
-    <dd>새로고침(PC: <kbd>Ctrl</kbd>+<kbd>F5</kbd>)을 해 보세요.</dd>
+    <dd>새 버전이 올라오면 화면 위에 <b>새 버전으로 새로고침</b> 버튼이 뜹니다. 그 버튼을 누르면 됩니다. 버튼이 안 보이는데 이상하면 새로고침(PC: <kbd>Ctrl</kbd>+<kbd>F5</kbd>)을 해 보세요.</dd>
   </dl>
 </section>
 </main>

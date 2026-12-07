@@ -1,6 +1,9 @@
 // 관리: 사용자 승인/권한, 보관위치, 설정
 import { store, esc, $, $$, fmtDateTime, modal, toast, confirmBox, locationTree, locationOptions, descendantIds, refreshBootstrap, refreshAlertBadge } from '../ui.js';
 import { displayId } from '../login-id.js';
+import { CONFIG } from '../config.js';
+import { isDemo } from '../backend.js';
+import { APP_VERSION, SCHEMA_VERSION } from '../version.js';
 
 let tab = 'users';
 
@@ -8,15 +11,17 @@ export async function render(root) {
   if (store.me.role !== 'admin') { root.innerHTML = '<p class="muted">관리자만 볼 수 있습니다.</p>'; return; }
   root.innerHTML = `
     <div class="tabs">
-      <button data-tab="users">사용자</button><button data-tab="locations">보관위치</button><button data-tab="categories">분류</button><button data-tab="settings">설정</button>
+      <button data-tab="users">사용자</button><button data-tab="locations">보관위치</button><button data-tab="categories">분류</button><button data-tab="settings">설정</button><button data-tab="system">시스템</button>
     </div>
     <section class="card" id="adm"></section>`;
   const show = async (t) => {
     tab = t;
     $$('.tabs button').forEach((b) => b.classList.toggle('sel', b.dataset.tab === t));
-    await ({ users, locations, categories, settings })[t]($('#adm'));
+    await ({ users, locations, categories, settings, system })[t]($('#adm'));
   };
   $('.tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); });
+  const want = new URLSearchParams(location.hash.split('?')[1] || '').get('tab');   // #/admin?tab=system (DB 갱신 알림에서 옴)
+  if (['users', 'locations', 'categories', 'settings', 'system'].includes(want)) tab = want;
   await show(tab);
 }
 
@@ -317,5 +322,45 @@ async function settings(el) {
       await refreshBootstrap(); refreshAlertBadge();
       toast('저장했습니다.');
     } catch (err) { toast(err.message, 'error'); }
+  });
+}
+
+// 시스템: 사이트·DB 버전과 DB 갱신(schema.sql 다시 실행) 방법. 외부 PC 에서도 이 화면만으로 갱신할 수 있게 함
+async function system(el) {
+  let latest = null;
+  try { const r = await fetch('version.json', { cache: 'no-store' }); if (r.ok) latest = await r.json(); } catch { /* 연결 없음 */ }
+  const db = store.schemaVersion ?? 0;
+  const siteOk = !latest || latest.app === APP_VERSION, dbOk = isDemo || db === SCHEMA_VERSION;
+  let ref = '';
+  try { ref = new URL(CONFIG.SUPABASE_URL).hostname.split('.')[0]; } catch { /* 체험 모드 */ }
+  el.innerHTML = `
+    <h3>버전</h3>
+    <table class="table compact"><tbody>
+      <tr><th>사이트</th><td>${esc(APP_VERSION)} ${siteOk ? '<span class="badge green">최신</span>' : '<span class="badge orange">새 버전 있음 — 화면 위의 "새 버전으로 새로고침"을 누르세요</span>'}</td></tr>
+      <tr><th>DB</th><td>버전 ${db} <span class="muted">(사이트가 필요로 하는 버전 ${SCHEMA_VERSION})</span>
+        ${isDemo ? '<span class="badge gray">체험 모드: 자동 갱신</span>' : dbOk ? '<span class="badge green">일치</span>' : db < SCHEMA_VERSION ? '<span class="badge orange">갱신 필요</span>' : '<span class="badge gray">DB가 더 최신 — 사이트를 새로고침하세요</span>'}</td></tr>
+    </tbody></table>
+    <h3 style="margin-top:28px">DB 갱신 (schema.sql 다시 실행)</h3>
+    <p class="hint">사이트에 새 기능이 올라온 뒤 화면 위에 "DB 갱신이 필요합니다"가 뜨면 아래 순서로 합니다. 여러 번 실행해도 자료는 그대로 유지됩니다.</p>
+    <ol class="steps">
+      <li><button class="btn" id="sys-copy">schema.sql 전체 복사</button> <a href="supabase/schema.sql" target="_blank" rel="noopener" class="small">새 탭으로 열기</a></li>
+      <li>${ref ? `<a class="btn" href="https://supabase.com/dashboard/project/${esc(ref)}/sql/new" target="_blank" rel="noopener">Supabase SQL Editor 열기</a>` : 'Supabase 대시보드의 SQL Editor'}
+        에 회사 Supabase 계정으로 들어가 붙여 넣고 <b>Run</b>. "Success. No rows returned"가 나오면 끝입니다.</li>
+      <li><button class="btn" id="sys-recheck">다시 확인</button> 을 눌러 DB 버전이 "일치"로 바뀌는지 봅니다.</li>
+    </ol>`;
+  $('#sys-copy').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      const sql = await (await fetch('supabase/schema.sql', { cache: 'no-store' })).text();
+      await navigator.clipboard.writeText(sql);
+      toast(`schema.sql 을 복사했습니다 (${sql.split('\n').length.toLocaleString('ko-KR')}줄). SQL Editor 에 붙여 넣으세요.`);
+    } catch {
+      toast('자동 복사가 막혀 있습니다. "새 탭으로 열기"에서 전체 선택(Ctrl+A) 후 복사하세요.', 'error');
+    } finally { e.target.disabled = false; }
+  });
+  $('#sys-recheck').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try { await refreshBootstrap(); await system(el); toast(isDemo || store.schemaVersion === SCHEMA_VERSION ? 'DB 버전이 일치합니다.' : `아직 DB 버전 ${store.schemaVersion} 입니다. schema.sql 전체를 실행했는지 확인하세요.`, isDemo || store.schemaVersion === SCHEMA_VERSION ? 'ok' : 'error'); }
+    catch (err) { toast(err.message, 'error'); e.target.disabled = false; }
   });
 }

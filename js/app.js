@@ -4,6 +4,8 @@ import { createBackend, isDemo } from './backend.js';
 import { store, esc, $, $$, toast, modal, closeModals, refreshBootstrap, refreshAlertBadge, refreshPurposes } from './ui.js';
 import { icon } from './icons.js';
 import { toLoginEmail, displayId, idRuleError, authPw, passwordRuleError } from './login-id.js';
+import { APP_VERSION, SCHEMA_VERSION } from './version.js';
+import { versionState } from './version-check.js';
 
 const ROUTES = {
   dashboard: { title: '대시보드', sub: '재고 현황과 경고를 한눈에', icon: 'dashboard', load: () => import('./pages/dashboard.js') },
@@ -172,6 +174,41 @@ async function openChangePassword() {
   if (ok) toast('비밀번호를 바꿨습니다.');
 }
 
+// ---------- 버전 알림 ----------
+// 화면 맨 위 띠로 알림:
+//  - 열려 있는 화면이 사이트의 최신 버전이 아님 → 버튼 한 번으로 새 버전 받기 (Ctrl+F5 를 몰라도 되게)
+//  - DB 가 사이트보다 이전 버전 (schema.sql 을 다시 실행해야 함) → 관리자에게 갱신 방법 안내
+let latest = null;          // version.json: 지금 사이트에 올라가 있는 버전 (캐시 없이 읽음)
+let lastVersionCheck = 0;
+async function checkSiteVersion(force = false) {
+  if (!force && Date.now() - lastVersionCheck < 5 * 60 * 1000) return;
+  lastVersionCheck = Date.now();
+  try { const r = await fetch('version.json', { cache: 'no-store' }); if (r.ok) latest = await r.json(); } catch { /* 연결이 없으면 다음에 다시 확인 */ }
+  renderSysBanner();
+}
+async function reloadFresh(btn) {
+  btn.disabled = true; btn.textContent = '새 버전 받는 중…';
+  // 브라우저에 남아 있는 예전 파일을 모두 새로 받아 둔 뒤 새로고침 (일반 새로고침만으로는 일부가 예전 것으로 남을 수 있음)
+  await Promise.all(['./', 'version.json', ...(latest?.files ?? [])].map((f) => fetch(f, { cache: 'reload' }).catch(() => null)));
+  location.reload();
+}
+function renderSysBanner() {
+  const box = $('#sys-banner'); if (!box) return;
+  const db = store.schemaVersion ?? 0;
+  const state = versionState({ latest, appVersion: APP_VERSION, schemaVersion: SCHEMA_VERSION, dbVersion: db, demo: isDemo });
+  if (state === 'site-old') {
+    box.innerHTML = `<div class="sys-banner">${icon('alert', 15)}<span>사이트에 <b>새 버전</b>이 올라와 있습니다. 입력 중인 내용이 있으면 먼저 저장한 뒤 눌러 주세요.</span>
+      <button class="btn xs" id="sys-reload">새 버전으로 새로고침</button></div>`;
+    $('#sys-reload').onclick = (e) => reloadFresh(e.target);
+  } else if (state === 'db-old') {
+    box.innerHTML = `<div class="sys-banner">${icon('alert', 15)}<span><b>DB 갱신이 필요합니다</b> (DB 버전 ${db} → ${SCHEMA_VERSION}). 새로 올라온 기능이 동작하지 않거나 오류가 날 수 있습니다.
+      ${store.me?.role === 'admin' ? '' : '관리자에게 알려 주세요.'}</span>
+      ${store.me?.role === 'admin' ? '<a class="btn xs" href="#/admin?tab=system">갱신 방법 보기</a>' : ''}</div>`;
+  } else box.innerHTML = '';
+}
+window.addEventListener('bootstrap', renderSysBanner);   // DB 를 갱신하고 "다시 확인"을 누르면 띠가 사라지도록
+document.addEventListener('visibilitychange', () => { if (!document.hidden && store.me?.active) checkSiteVersion(); });
+
 // ---------- 메인 화면 ----------
 function renderShell() {
   const nav = Object.entries(ROUTES).filter(([, r]) => !r.admin || store.me.role === 'admin')
@@ -179,6 +216,7 @@ function renderShell() {
   const initial = esc((store.me.name || '?').slice(0, 1));
   app.innerHTML = `
     ${demoBanner()}
+    <div id="sys-banner"></div>
     <div class="shell">
       <aside class="sidebar" id="sidebar">
         <div class="side-brand">
@@ -210,6 +248,7 @@ function renderShell() {
     <datalist id="purpose-list"></datalist>
     <datalist id="unit-list">${['ea', '병', 'kit', 'box', 'pack', 'rack', 'tube', 'vial', 'plate', 'bag', 'mL', 'L', 'g', 'kg', 'µL'].map((u) => `<option value="${u}">`).join('')}</datalist>`;
   bindDemoReset();
+  renderSysBanner();
   const side = $('#sidebar');
   const setOpen = (v) => { side.classList.toggle('open', v); $('#scrim').classList.toggle('show', v); };
   $('#menu-btn').onclick = () => setOpen(true);
@@ -266,6 +305,7 @@ async function start() {
   if (b.me.must_change_password) return renderForceChange();
   loginPw = '';
   renderShell();
+  checkSiteVersion(true);
   refreshAlertBadge();
   refreshPurposes();
   route();
