@@ -80,7 +80,7 @@ async function locations(el) {
     <p class="hint">예: 냉동고 -20℃ > 2칸 > 박스 A 처럼 계층으로 만들 수 있습니다. ↑ ↓ 로 같은 단계 안의 순서를 바꿀 수 있습니다(재고 화면에도 이 순서로 표시). <b>⠿ 를 잡고 다른 위치 위에 놓으면</b> 그 아래로, 맨 위 칸에 놓으면 최상위로 옮겨집니다(하위 위치·재고도 함께, PC). 휴대폰에서는 수정 → 상위 위치를 바꾸세요. 재고가 남은 위치는 삭제할 수 없고, 기록이 있는 위치는 숨김 처리됩니다.</p>
     <div class="loc-root-drop" data-drop-root>여기에 놓으면 <b>최상위</b>로 옮깁니다</div>
     <ul class="loc-admin">${tree.map((l) => `
-      <li style="padding-left:${l.depth * 22}px" class="${l.active ? '' : 'inactive'}" data-id="${l.id}" draggable="true">
+      <li style="padding-left:${l.depth * 22}px" class="${l.active ? '' : 'inactive'}" data-id="${l.id}" draggable="true" title="${esc(l.path)}${l.note ? '\n' + esc(l.note) : ''}">
         <span class="grip" title="끌어서 다른 위치 아래로 옮기기">⠿</span>
         <span class="grow">${l.depth ? '└ ' : ''}<b>${esc(l.name)}</b> ${l.note ? `<span class="muted small">${esc(l.note)}</span>` : ''} ${l.active ? '' : '<span class="badge gray">숨김</span>'}</span>
         <span class="order-btns">
