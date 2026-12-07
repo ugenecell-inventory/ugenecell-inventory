@@ -4,7 +4,7 @@ import { store, esc, $, $$, fmtQty, expiryBadge, statusBadge, locationTree, desc
 import { actionSelect, runAction, openFefoIssue, scanAndIssue } from '../actions.js';
 import { icon } from '../icons.js';
 
-const state = { loc: null, q: '', category: '', status: '', expiring: false, view: 'lot', open: new Set() };
+const state = { loc: null, q: '', category: '', status: '', expiring: false, view: 'lot', open: new Set(), locOpen: null };   // locOpen: 펼친 보관위치 id
 
 export async function render(root) {
   root.innerHTML = `
@@ -51,10 +51,25 @@ export async function render(root) {
     for (const r of rows) counts.set(r.location_id, (counts.get(r.location_id) || 0) + 1);
     const tree = locationTree();
     const total = (id) => [...descendantIds(id)].reduce((s, x) => s + (counts.get(x) || 0), 0);
+    const hasKids = new Set(tree.map((l) => l.parent_id).filter(Boolean));
+    if (!state.locOpen) state.locOpen = new Set(tree.filter((l) => l.depth === 0).map((l) => l.id));   // 처음엔 최상위만 펼침
+    // 접힌 위치의 하위는 숨김 (트리는 깊이 우선 순서)
+    let hideBelow = Infinity;
+    const visible = tree.filter((l) => {
+      if (l.depth > hideBelow) return false;
+      hideBelow = hasKids.has(l.id) && !state.locOpen.has(l.id) ? l.depth : Infinity;
+      return true;
+    });
+    const tw = (l) => {
+      if (!hasKids.has(l.id)) return '<span class="tw"></span>';
+      const o = state.locOpen.has(l.id);
+      return `<button type="button" class="tw" data-tw="${l.id}" aria-expanded="${o}" title="${o ? '접기' : '펼치기'}">${o ? '▾' : '▸'}</button>`;
+    };
+    const allOpen = [...hasKids].every((id) => state.locOpen.has(id));
     $('#loc-tree').innerHTML = `
-      <div class="loc-node ${state.loc ? '' : 'sel'}" data-loc=""><span>전체</span><span class="cnt">${rows.length}</span></div>
-      ${tree.map((l) => `<div class="loc-node ${state.loc === l.id ? 'sel' : ''}" data-loc="${l.id}" style="padding-left:${10 + l.depth * 16}px" title="${esc(l.path)}${l.note ? '\n' + esc(l.note) : ''}">
-          <span>${l.depth ? '└ ' : ''}${esc(l.name)}</span><span class="cnt">${total(l.id) || ''}</span></div>`).join('')}
+      <div class="loc-node ${state.loc ? '' : 'sel'}" data-loc=""><span>전체</span><span class="loc-all">${hasKids.size ? `<button type="button" class="tw-all" data-twall="${allOpen ? 'close' : 'open'}">${allOpen ? '모두 접기' : '모두 펼치기'}</button>` : ''}<span class="cnt">${rows.length}</span></span></div>
+      ${visible.map((l) => `<div class="loc-node ${state.loc === l.id ? 'sel' : ''}" data-loc="${l.id}" style="padding-left:${4 + l.depth * 16}px" title="${esc(l.path)}${l.note ? '\n' + esc(l.note) : ''}">
+          <span class="ln">${tw(l)}${esc(l.name)}</span><span class="cnt">${total(l.id) || ''}</span></div>`).join('')}
       ${tree.length ? '' : '<p class="muted small">보관위치가 없습니다. 관리 메뉴에서 추가하세요.</p>'}`;
   };
 
@@ -113,6 +128,10 @@ export async function render(root) {
 
   // 위치 선택
   $('#loc-tree').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-tw]');
+    if (t) { const id = Number(t.dataset.tw); state.locOpen.has(id) ? state.locOpen.delete(id) : state.locOpen.add(id); drawTree(); return; }
+    const a = e.target.closest('[data-twall]');
+    if (a) { state.locOpen = new Set(a.dataset.twall === 'open' ? store.locations.map((l) => l.id) : []); drawTree(); return; }
     const n = e.target.closest('.loc-node'); if (!n) return;
     state.loc = n.dataset.loc ? Number(n.dataset.loc) : null; draw();
   });
@@ -152,15 +171,23 @@ export async function render(root) {
   tbody.addEventListener('dragend', (e) => {
     e.target.closest('tr')?.classList.remove('dragging');
     document.body.classList.remove('is-dragging');
+    clearTimeout(hoverTimer); hoverLoc = null;
     $$('.loc-node.drop').forEach((n) => n.classList.remove('drop'));
   });
   const tree = $('#loc-tree');
+  let hoverLoc = null, hoverTimer = null;
   tree.addEventListener('dragover', (e) => {
     const n = e.target.closest('.loc-node[data-loc]:not([data-loc=""])');
     if (!n || !dragRow) return;
     e.preventDefault();
     $$('.loc-node.drop').forEach((x) => x !== n && x.classList.remove('drop'));
     n.classList.add('drop');
+    // 접힌 위치 위에 잠시 머무르면 펼쳐서 하위 위치로 놓을 수 있게
+    const id = Number(n.dataset.loc);
+    if (hoverLoc !== id) {
+      hoverLoc = id; clearTimeout(hoverTimer);
+      if (n.querySelector('[data-tw][aria-expanded=false]')) hoverTimer = setTimeout(() => { state.locOpen.add(id); drawTree(); }, 700);
+    }
   });
   tree.addEventListener('dragleave', (e) => e.target.closest('.loc-node')?.classList.remove('drop'));
   tree.addEventListener('drop', async (e) => {
