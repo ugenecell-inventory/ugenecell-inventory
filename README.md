@@ -141,9 +141,9 @@ python -m http.server 5500
 14. **첫 실사**: 위치별로 실사를 한 번 해서 입력한 수량과 실물을 맞춥니다(이후 마지막 실사일이 표시됨).
 
 ### E. 전환 후 운영 수칙
-- **백업**: 아래 'DB 백업 · 복원'을 설정(Secrets 2개)하면 매일 자동. 엑셀 → **전체 자료**는 열람·보관용으로 월 1회 정도 추가로 받아 두면 좋습니다.
+- **백업**: 비공개 저장소 `Ugenecell/inventory-backup` 에서 매일 자동(아래 'DB 백업 · 복원'). 엑셀 → **전체 자료**는 열람·보관용으로 월 1회 정도 추가로 받아 두면 좋습니다.
 - **업데이트**: 앱 기능이 바뀌어 `schema.sql`이 변경되면 운영용 SQL Editor에서 다시 실행(데이터 유지). 실행이 필요하면 로그인한 화면 위에 "DB 갱신이 필요합니다" 띠가 뜨고, **관리 > 시스템**에서 schema.sql 복사와 SQL Editor 열기를 할 수 있습니다. 변경이 없으면 화면 위의 "새 버전으로 새로고침"만 누르면 됩니다.
-- **재고 자료 초기화(1회용)**: 초기 자료를 잘못 올려 처음부터 다시 할 때만 [`supabase/maintenance/reset-inventory.sql`](supabase/maintenance/reset-inventory.sql)을 SQL Editor에서 실행합니다. 제품·재고·입출고 기록·주문·실사 기록을 지우고 사용자·보관위치·분류·설정은 남깁니다. **되돌릴 수 없으므로** 먼저 DB backup을 수동 실행하고, 파일 안의 확인 문구(`v_confirm`)를 바꿔야 실행됩니다. schema.sql과 함께 실행하지 않습니다.
+- **재고 자료 초기화(1회용)**: 초기 자료를 잘못 올려 처음부터 다시 할 때만 [`supabase/maintenance/reset-inventory.sql`](supabase/maintenance/reset-inventory.sql)을 SQL Editor에서 실행합니다. 제품·재고·입출고 기록·주문·실사 기록을 지우고 사용자·보관위치·분류·설정은 남깁니다. **되돌릴 수 없으므로** 먼저 비공개 저장소 `Ugenecell/inventory-backup` 의 DB backup을 수동 실행하고, 파일 안의 확인 문구(`v_confirm`)를 바꿔야 실행됩니다. schema.sql과 함께 실행하지 않습니다.
 - **시험용 프로젝트**: 지우지 말고 두면 새 기능을 운영 전에 시험할 때 쓸 수 있습니다(필요하면 시험용 사이트를 별도로 만들어 연결). 쓰지 않으면 일시정지되어도 무방합니다.
 - **비밀번호 분실**: 앱의 관리 → 사용자 → **[임시 비밀번호]** (아래 운영 참고).
 
@@ -208,33 +208,11 @@ npm test
 Supabase **무료 플랜은 자동 백업이 없습니다**(Pro 는 최근 7일 매일 자동, 특정 시점 복구 PITR 은 유료 추가 기능). 그래서 GitHub Actions 로 직접 백업합니다.
 엑셀 **전체 자료**는 사람이 보는 자료일 뿐 DB 를 되살릴 수 없습니다(내부 번호·Lot 관계·계정이 원래 구조로 남지 않음).
 
-### 자동 백업 (`.github/workflows/db-backup.yml`)
-- **매일 03:23(한국)** + Actions 탭에서 수동 실행 (최근 90일치 보관)
-- 순서: DB 덤프(재고 데이터 전체 + 계정) → **빈 PostgreSQL 에 실제로 되살려 표별 행 수와 장부 대조가 맞는지 검증** → **AES-256 암호화** → Actions 산출물로 **90일 보관**
-- 검증이 실패하면 작업이 실패로 표시되고 GitHub 가 메일로 알립니다.
-- ⚠️ **공개 저장소의 산출물은 GitHub 에 로그인한 누구나 받을 수 있습니다.** 그래서 암호화된 파일만 올리며, 암호 없이는 열 수 없습니다.
-
-**설정 (한 번, 저장소 Settings → Secrets and variables → Actions → Secrets → New repository secret)**
-| 이름 | 값 |
-|---|---|
-| `SUPABASE_DB_URL` | Supabase → **Connect** → **Session pooler** 주소(`postgresql://postgres.<ref>:<DB비밀번호>@...pooler.supabase.com:5432/postgres`). GitHub 실행 환경은 IPv4 라 Direct 주소는 안 됩니다 |
-| `BACKUP_PASSPHRASE` | 백업 암호 12자 이상. **회사 비밀번호 관리 도구에 보관** — 잃어버리면 백업을 열 수 없습니다 |
-
-값은 GitHub 화면에 직접 넣고, 채팅·메일 등에 붙여넣지 마세요. 설정 후 Actions → **DB backup** → Run workflow 로 한 번 실행해 성공을 확인합니다.
-(시험 모드 체크 시 실제 DB 없이 시험 데이터로 전 과정만 점검)
-
-### 내려받아 열어 보기
-Actions → DB backup → 해당 실행 → Artifacts 에서 `db-backup-날짜.tgz.gpg` 를 받은 뒤, gpg(Gpg4win 등)로 `gpg -d 파일 > backup.tgz` → 압축 해제.
-안에는 `data.dump`(데이터), `public-schema.sql`(백업 시점 구조), `schema-repo.sql`(같은 시점 앱 schema.sql), `counts.txt`(표별 행 수), `README.txt` 가 있습니다.
-
-### 복원 (`.github/workflows/db-restore.yml`, 수동)
-운영 DB 를 덮어쓰지 않고 **새 프로젝트에 되살린 뒤 사이트 연결을 바꾸는** 방식입니다(운영 DB·데이터가 있는 DB 에는 실행이 막혀 있음).
-1. Supabase 에서 **새 프로젝트** 생성 → SQL Editor 에서 백업 속 `schema-repo.sql` 실행. **복원 전에는 아무도 가입하지 않기**
-2. Secrets 에 `RESTORE_DB_URL` = 새 프로젝트 Session pooler 주소
-3. Actions → **DB restore** → Run workflow: 백업 실행 번호(run id)와 새 프로젝트 ref 입력
-4. 성공(행 수·장부 대조 일치) 후 `js/config.js` 를 새 프로젝트로 바꾸고, Authentication 설정(Confirm email 등)을 원래대로 맞춤. 계정·비밀번호는 그대로 쓸 수 있습니다
-- 복원 절차는 매 시험 모드 실행에서 함께 점검됩니다. 실제 Supabase 프로젝트로의 복원은 운영 전환 때 **시험용 프로젝트를 대상으로 한 번 연습**하세요.
-- 무료 플랜은 프로젝트가 2개까지라 복원 대상 프로젝트를 만들려면 하나를 비워야 할 수 있습니다.
+**백업과 복원 작업은 이 저장소에 없습니다.** 별도의 **비공개 저장소 `Ugenecell/inventory-backup`** 에서 돕니다.
+- 이유: 백업 파일에는 재고 자료 전체와 계정 정보가 들어 있는데, 공개 저장소의 Actions 산출물은 GitHub 에 로그인한 누구나 내려받을 수 있습니다(암호화되어 있어도 암호를 시간 제한 없이 맞춰 볼 수 있음).
+- DB 접속 주소와 백업 암호도 그 비공개 저장소의 Secrets 에만 있습니다. **이 공개 저장소에는 비밀 값을 두지 않습니다.**
+- 하는 일은 같습니다: 매일 03:23(한국) DB 덤프 → 빈 PostgreSQL 에 되살려 행 수·장부 대조 검증 → AES-256 암호화 → 90일 보관. 백업할 때 이 저장소의 `supabase/schema.sql` 을 읽어 함께 넣습니다.
+- 설정, 백업 확인(월 1회 Actions 탭의 초록색 체크), 내려받기, 복원 절차는 비공개 저장소의 README 에 있습니다.
 
 ## 파일 구성
 

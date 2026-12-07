@@ -8,7 +8,7 @@
 -- 남기는 것 : 사용자, 보관위치, 분류, 설정, 사용자·보관위치·분류·설정 변경 이력
 --
 -- 실행 전에
---   1) GitHub > Actions > "DB backup" > Run workflow 로 직전 백업을 받습니다. (되돌릴 유일한 방법)
+--   1) 비공개 저장소 Ugenecell/inventory-backup > Actions > "DB backup" > Run workflow 로 직전 백업을 받습니다. (되돌릴 유일한 방법)
 --   2) 다른 사용자가 쓰지 않는 시간에 실행합니다.
 --   3) 아래 v_confirm 의 '아니오' 를 '초기화' 로 바꾼 뒤 Run 합니다. (바꾸지 않으면 아무것도 지우지 않고 멈춥니다)
 -- 실행 후

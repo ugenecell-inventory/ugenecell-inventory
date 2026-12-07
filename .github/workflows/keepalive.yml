@@ -41,7 +41,7 @@ jobs:
             fi
           done <<< "$targets"
           exit $fail
-      # 공개 저장소는 60일 동안 저장소에 변경이 없으면 GitHub 가 예약 작업(이 작업과 DB 백업)을 멈춘다.
+      # 공개 저장소는 60일 동안 저장소에 변경이 없으면 GitHub 가 예약 작업을 멈춘다. (DB 백업은 비공개 저장소에서 따로 돈다)
       # '워크플로 켜기' API 를 주기적으로 불러 그 기한을 다시 시작시킨다 (실패해도 위 호출 결과에는 영향 없음).
       - name: Keep scheduled workflows enabled
         if: always()
@@ -49,6 +49,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for wf in keepalive.yml db-backup.yml; do
-            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$wf/enable" && echo "$wf: 켜짐 유지"
-          done
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable" && echo "예약 실행 켜짐 유지"
