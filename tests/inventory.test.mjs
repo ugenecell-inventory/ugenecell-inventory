@@ -394,7 +394,7 @@ test('엑셀 Cat# 비움: 회사+제품명이 같으면 같은 제품, 없으면
   await t.product({ name: 'Filter tip 200', company: 'Axygen', cat_no: 'TF-200' });
   await t.product({ name: 'Plate', company: 'Bio-Rad', cat_no: 'P1' });
   await t.product({ name: 'Plate', company: 'Bio-Rad', cat_no: 'P2' });
-  const base = { category: '소모품', unit: 'ea', qty: 1, lot_no: '', expiry_date: '' };
+  const base = { category: '소모품', unit: '병', qty: 1, lot_no: '', expiry_date: '' };
   const res = await t.rpc('import_rows', { p_skip_errors: true, rows: [
     { ...base, _row: 2, name: 'filter  TIP 200', company: 'Axygen', cat_no: '', location: '창고 > A' },
     { ...base, _row: 3, name: 'New Tube', company: 'E', cat_no: '', location: '창고 > A' },
@@ -419,6 +419,38 @@ test('엑셀 Cat# 비움: 회사+제품명이 같으면 같은 제품, 없으면
   assert.equal((await t.rpc('list_products')).filter((p) => p.company === 'Axygen').length, 1);
   // 이제 E / New Tube 는 Cat#별로 2개 → Cat# 없이 올리면 어느 것인지 몰라 오류
   await rejects(t.rpc('import_rows', { rows: [{ ...base, name: 'NEW TUBE', company: 'E', location: '창고 > A' }] }), /2개 있습니다/);
+  assert.ok(await t.ledgerOk());
+});
+
+test('엑셀 단위 "box > 10 pkg": 하위 단위 재고로 입고, 총 재고는 box 환산, 기본 단위가 다르면 오류', async () => {
+  const t = await setupDb();
+  const base = { category: '소모품', name: 'Kit', company: 'K', cat_no: 'K1', lot_no: 'L1', location: '냉장고' };
+  const res = await t.rpc('import_rows', { p_skip_errors: true, rows: [
+    { ...base, _row: 2, unit: 'box', qty: 3 },
+    { ...base, _row: 3, unit: 'box > 10 pkg', qty: 4, status: '개봉' },
+    { ...base, _row: 4, unit: 'BOX>10pkg', qty: 2, status: '개봉' },           // 같은 재고단위로 합쳐짐
+    { ...base, _row: 5, unit: 'box > pkg', qty: 1 },                           // 개수 없음
+    { ...base, _row: 6, unit: 'pkg', qty: 1 },                                  // 기본 단위와 다름
+    { ...base, _row: 7, unit: 'box > 10 pkg > 5 tube', qty: 25, status: '소분' },
+    { ...base, _row: 8, cat_no: 'N1', name: 'New', unit: 'case > 12 ea', qty: 6 }, // 새 제품: 기본 단위 case
+  ] });
+  assert.deepEqual(res.errors.map((e) => e.row), [5, 6]);
+  assert.match(res.errors[0].message, /개수를 적으세요/);
+  assert.match(res.errors[1].message, /기본 단위는 "box"/);
+  const ps = await t.rpc('list_products');
+  const kit = ps.find((p) => p.cat_no === 'K1');
+  assert.equal(kit.unit, 'box');
+  assert.equal(Number(kit.total), 3 + 0.6 + 0.5, '3 box + 6 pkg(0.6 box) + 25 tube(0.5 box)');
+  const lots = (await t.db.query(`select unit, factor::float as f, status, sum(s.qty)::float as q from public.lots l join public.stock s on s.lot_id = l.id
+    where l.product_id = $1 group by 1,2,3 order by 2`, [kit.id])).rows;
+  assert.deepEqual(lots, [{ unit: 'box', f: 1, status: '미개봉', q: 3 }, { unit: 'pkg', f: 10, status: '개봉', q: 6 }, { unit: 'tube', f: 50, status: '소분', q: 25 }]);
+  const nw = ps.find((p) => p.cat_no === 'N1');
+  assert.equal(nw.unit, 'case');
+  assert.equal(Number(nw.total), 0.5);
+  // 화면 입고에서는 하위 단위 값을 보내도 무시 (기본 단위로만 입고)
+  const loc = await t.loc('선반');
+  const lot = await t.rpc('receive', { p: { product_id: kit.id, qty: 1, location_id: loc, _lot_unit: 'x', _lot_factor: 1000 } });
+  assert.deepEqual((await t.db.query(`select unit, factor::float as f from public.lots where id = $1`, [lot])).rows[0], { unit: 'box', f: 1 });
   assert.ok(await t.ledgerOk());
 });
 

@@ -73,6 +73,7 @@ export async function downloadTemplate() {
     validate(key, { type: 'decimal', operator: 'greaterThanOrEqual', allowBlank: true, formulae: [0], showErrorMessage: true, errorTitle: '숫자', error: '0 이상의 숫자를 입력하세요.' });
   }
   ws.getCell(`${letter('location')}1`).note = '드롭다운에서 고르거나, "상위 > 하위" 형식으로 입력하면 새 위치가 생성됩니다.';
+  ws.getCell(`${letter('unit')}1`).note = '보통은 box, 병, kit 처럼 하나만 적습니다. 낱개(하위 단위)로 넣으려면 "box > 10 pkg"처럼 상위 1개에 든 개수와 함께 적고, 수량은 pkg 개수로 적습니다.';
   ws.getCell(`${letter('qty')}1`).note = '0이면 제품만 등록하고 입고하지 않습니다.';
 
   // 2) 분류: A 대분류 / B 선택 가능한 세부분류 / D 세부분류 드롭다운 목록
@@ -104,6 +105,7 @@ export async function downloadTemplate() {
     ['Cat# 비울 때', '회사+제품명(대소문자·띄어쓰기 무시)이 같은 제품이 있으면 그 제품에 추가, 없으면 NC- 자동 코드로 새 제품. 같은 이름의 제품이 Cat#별로 여러 개면 오류이니 Cat#를 적으세요. 나중에 Cat#를 알게 되면 앱의 제품 메뉴에서 고치면 됩니다'],
     ['Lot·유효기간', '모르면 비워 두세요. Lot 없는 재고로 등록되고, 이후 입고부터 Lot을 넣어 관리하면 됩니다'],
     ['단위 (필수)', '병, kit, box, rack, tube 등. 최소재고의 기준 단위'],
+    ['하위 단위로 넣기', '단위를 "box > 10 pkg"처럼 적으면(1 box = 10 pkg) 수량은 pkg 개수로 들어갑니다. 재고 현황에는 pkg로 보이고, 총 재고·최소재고는 box로 환산됩니다(4 pkg = 0.4 box). 맨 앞 단위(box)가 제품의 기본 단위이며, 이미 있는 제품은 기본 단위와 같아야 합니다. 여러 단계도 가능: box > 10 pkg > 5 tube'],
     ['수량 (필수)', '입고 수량. 0이면 제품만 등록'],
     ['유효기간', 'YYYY-MM-DD (YYYY-MM 이면 그 달 말일로 처리)'],
     ['관리상태', STATUSES.join(' / ') + ' (비우면 미개봉)'],
@@ -173,40 +175,80 @@ function validate(r) {
 // 이름 비교용: 대소문자·띄어쓰기 차이 무시 (DB 의 _norm_key 와 같은 규칙)
 export const normKey = (s) => String(s ?? '').replace(/[\s\u00a0\u3000]+/g, '').toLowerCase();
 
+// 단위: "box" 또는 위치처럼 "box > 10 pkg" (상위 단위 1개에 든 개수 + 하위 단위, 여러 단계 가능).
+// 맨 앞이 제품의 기본 단위, 수량은 맨 끝 단위 기준. DB(import_rows)와 같은 규칙.
+export function parseUnit(s) {
+  const parts = String(s ?? '').split('>').map((x) => x.trim());
+  const base = parts[0];
+  let unit = base, factor = 1;
+  for (const part of parts.slice(1)) {
+    const m = part.match(/^(\d+(?:\.\d+)?)\s*(\S.*)$/);
+    if (!m || !(Number(m[1]) > 0)) return { base, err: `단위 "${String(s).trim()}": 하위 단위 앞에 상위 단위 1개에 든 개수 필요 (예: box > 10 pkg)` };
+    factor *= Number(m[1]);
+    unit = m[2].trim();
+  }
+  return { base, unit, factor };
+}
+
 // 미리보기: 행마다 DB(import_rows)와 같은 규칙으로 "기존 제품에 추가 / 새 제품"을 미리 판단.
 // 위에서부터 차례로 보며, 앞 행이 새로 만들 제품도 뒤 행 판단에 반영한다.
 //   Cat# 있음 → 회사 + Cat# 가 같으면 같은 제품 (Cat# 가 다르면 이름이 같아도 다른 제품)
 //   Cat# 없음 → 회사 + 제품명이 같은 제품이 1개면 그 제품, 0개면 새 제품(NC- 자동 코드), 2개 이상이면 오류
+//   단위 → 맨 앞 단위가 제품의 기본 단위와 달라야 하면 오류, 같은 제품·같은 하위 단위를 행마다 다른 개수로 적으면 그 행들 모두 오류
 export function planImport(rows, products) {
-  const known = products.map((p) => ({ company: p.company, name: p.name, cat_no: p.cat_no }));
+  const known = products.map((p) => ({ company: p.company, name: p.name, cat_no: p.cat_no, unit: p.unit }));
   const label = (p) => (p.row ? `${p.row}행의 새 제품${p.cat_no ? ` Cat# ${p.cat_no}` : ''}` : `Cat# ${p.cat_no}`);
-  return rows.map((r) => {
+  const out = rows.map((r) => {
     const errs = validate(r);
-    let plan = '', warn = '';
+    const u = parseUnit(r.unit);
+    if (r.unit && u.err) errs.push(u.err);
+    let plan = '', warn = '', prod = null;
     if (!errs.length) {
       const cat = String(r.cat_no ?? '').trim(), company = String(r.company).trim();
       const sameName = known.filter((p) => normKey(p.company) === normKey(company) && normKey(p.name) === normKey(r.name));
       if (cat) {
-        const hit = known.find((p) => p.company === company && p.cat_no === cat);
-        if (hit) plan = hit.row ? `${hit.row}행의 새 제품에 추가` : '기존 제품에 추가';
+        prod = known.find((p) => p.company === company && p.cat_no === cat);
+        if (prod) plan = prod.row ? `${prod.row}행의 새 제품에 추가` : '기존 제품에 추가';
         else {
           plan = '새 제품';
           const nc = sameName.filter((p) => p.auto || /^NC-/i.test(p.cat_no));
           if (nc.length) warn = `이름이 같은 Cat# 없는 제품(${nc.map(label).join(', ')})과 따로 등록됩니다. 같은 제품이면 ${nc.some((p) => p.row) ? '그 행에도 Cat#를 적거나, ' : ''}그 제품의 Cat#를 제품 메뉴에서 먼저 고치세요.`;
-          known.push({ company, name: r.name, cat_no: cat, row: r._row });
+          known.push(prod = { company, name: r.name, cat_no: cat, unit: u.base, row: r._row });
         }
       } else if (sameName.length > 1) {
         errs.push(`회사·제품명이 같은 제품이 ${sameName.length}개 (${sameName.map(label).join(', ')}): Cat#를 적어 주세요`);
       } else if (sameName.length === 1) {
-        const p = sameName[0];
-        plan = p.row ? `${p.row}행의 새 제품에 추가` : `기존 제품에 추가 (Cat# ${p.cat_no})`;
+        prod = sameName[0];
+        plan = prod.row ? `${prod.row}행의 새 제품에 추가` : `기존 제품에 추가 (Cat# ${prod.cat_no})`;
       } else {
         plan = '새 제품 (자동 코드)';
-        known.push({ company, name: r.name, cat_no: '', auto: true, row: r._row });
+        known.push(prod = { company, name: r.name, cat_no: '', auto: true, unit: u.base, row: r._row });
+      }
+      if (prod && prod.unit.toLowerCase() !== u.base.toLowerCase()) {
+        errs.push(`이 제품의 기본 단위는 "${prod.unit}": 단위를 "${prod.unit}"로 적거나, 하위 단위면 "${prod.unit} > 개수 ${u.unit}"처럼 적으세요`);
+      } else if (u.factor !== 1) {
+        const q = Number(r.qty || 0);
+        plan += ` · ${fmtQty(q)} ${u.unit} = ${fmtQty(Math.round((q / u.factor) * 1000) / 1000)} ${prod.unit} (1 ${prod.unit} = ${fmtQty(u.factor)} ${u.unit})`;
       }
     }
-    return { r, errs, plan, warn };
+    return { r, errs, plan, warn, prod, u };
   });
+  // 같은 제품·같은 하위 단위인데 행마다 개수가 다르면 어느 쪽이 맞는지 알 수 없으므로 그 행들 모두 오류
+  const groups = new Map();
+  for (const x of out) {
+    if (x.errs.length || !x.prod || x.u.factor === 1) continue;
+    const g = groups.get(x.prod) ?? new Map();
+    groups.set(x.prod, g);
+    const k = x.u.unit.toLowerCase();
+    g.set(k, [...(g.get(k) ?? []), x]);
+  }
+  for (const g of groups.values()) for (const list of g.values()) {
+    const factors = [...new Set(list.map((x) => x.u.factor))];
+    if (factors.length < 2) continue;
+    const rowsTxt = list.map((x) => `${x.r._row}행 ${x.r.unit}`).join(', ');
+    for (const x of list) { x.errs.push(`같은 제품의 하위 단위 개수가 행마다 다름 (${rowsTxt}): 하나로 맞추세요`); x.plan = ''; }
+  }
+  return out.map(({ r, errs, plan, warn }) => ({ r, errs, plan: errs.length ? '' : plan, warn: errs.length ? '' : warn }));
 }
 
 export async function render(root) {
@@ -218,6 +260,7 @@ export async function render(root) {
           <li><button class="btn" id="x-template">양식 다운로드</button> 후 내용을 채웁니다.</li>
           <li>필수: <b>분류, 제품명, 회사, 단위, 수량</b>. 수량이 0이면 제품만 등록합니다. Lot·유효기간은 몰라도 비워 두면 됩니다.</li>
           <li>보관위치는 <code>냉동고 -20℃ &gt; 1칸</code>처럼 <code>&gt;</code>로 구분합니다. 없는 위치는 자동으로 만들어집니다.</li>
+          <li>낱개(하위 단위)로 넣으려면 단위를 <code>box &gt; 10 pkg</code>처럼(1 box = 10 pkg) 적고, 수량은 pkg 개수로 적습니다.</li>
           <li>같은 회사 + Cat# 제품이 이미 있으면 기존 제품에 입고만 추가합니다. Cat#가 다르면 이름이 같아도 다른 제품입니다.</li>
           <li><b>Cat#를 비우면</b> 회사 + 제품명(대소문자·띄어쓰기 무시)이 같은 제품에 추가하고, 없으면 <code>NC-</code> 자동 코드로 새 제품을 만듭니다. 등록 전 미리보기의 "처리" 칸에서 확인하세요.</li>
         </ol>

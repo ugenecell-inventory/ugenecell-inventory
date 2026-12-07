@@ -718,8 +718,10 @@ begin
   if v_loc is null or not exists (select 1 from public.locations where id = v_loc and active) then
     raise exception '보관위치를 찾을 수 없거나 숨긴 위치입니다. 다른 위치를 고르세요.';
   end if;
+  -- _lot_unit / _lot_factor: 엑셀 일괄등록의 하위 단위(예: box > 10 pkg)만 사용. 화면 입고·주문 입고에서는 지움
   v_lot := public._find_or_create_lot(prod.id, trim(coalesce(p->>'lot_no','')), nullif(p->>'expiry_date','')::date,
-             coalesce(nullif(p->>'status',''),'미개봉'), prod.unit, 1, null, p->>'lot_note',
+             coalesce(nullif(p->>'status',''),'미개봉'), coalesce(nullif(p->>'_lot_unit',''), prod.unit),
+             coalesce(nullif(p->>'_lot_factor','')::numeric, 1), null, p->>'lot_note',
              nullif(p->>'received_date','')::date, me.id);
   perform public._add_stock(v_lot, v_loc, v_qty);
   insert into public.transactions(user_id, type, product_id, lot_id, to_location_id, qty, note, order_id)
@@ -732,7 +734,7 @@ end $$;
 create or replace function public.receive(p jsonb) returns bigint
 language plpgsql security definer set search_path = public as $$
 begin
-  return public._receive_impl(p, null);
+  return public._receive_impl(p - '_lot_unit' - '_lot_factor', null);
 end $$;
 
 -- ---------- 주문 요청 / 발주 RPC -----------------------------------
@@ -936,7 +938,7 @@ begin
   if v_unit is distinct from o.unit then
     raise exception '주문 단위(%)와 제품 단위(%)가 다릅니다. 관리자가 주문 "정정"에서 단위와 수량을 제품 단위 기준으로 고친 뒤 입고하세요.', o.unit, v_unit;
   end if;
-  v_lot := public._receive_impl(p || jsonb_build_object('product_id', v_pid,
+  v_lot := public._receive_impl((p - '_lot_unit' - '_lot_factor') || jsonb_build_object('product_id', v_pid,
              'note', '주문 #' || p_order || case when coalesce(p->>'note','') <> '' then ' / ' || (p->>'note') else '' end), p_order);
   update public.orders set received_qty = received_qty + v_qty,
     status = case when received_qty + v_qty >= qty then '입고완료' else '주문중' end,
@@ -1229,12 +1231,25 @@ create or replace function public.import_rows(rows jsonb, p_skip_errors boolean 
 language plpgsql security definer set search_path = public as $$
 declare me public.profiles := public._me(); r jsonb; i int := 0; v_prod bigint; v_loc bigint;
         n_prod int := 0; n_recv int := 0; v_qty numeric; errs jsonb := '[]'; ok int := 0;
-        v_n int; v_cats text; v_code text;
+        v_n int; v_cats text; v_code text; v_parts text[]; v_base text; v_unit text; v_factor numeric; m text[]; v_punit text;
 begin
   for r in select * from jsonb_array_elements(rows) loop
     i := i + 1;
     begin   -- 줄마다 저장점: 실패한 줄만 되돌림
       v_prod := null;
+      -- 단위: "box" 또는 위치처럼 "box > 10 pkg" (상위 1개에 든 개수 + 하위 단위, 여러 단계 가능).
+      -- 맨 앞이 제품의 기본 단위, 수량은 맨 끝 단위 기준 → 소분된 재고와 같은 형태(단위 pkg, 1 box = 10 pkg)로 입고
+      v_parts := string_to_array(coalesce(r->>'unit', ''), '>');
+      v_base := trim(v_parts[1]); v_unit := v_base; v_factor := 1;
+      for k in 2 .. coalesce(array_length(v_parts, 1), 1) loop
+        m := regexp_match(trim(v_parts[k]), '^([0-9]+([.][0-9]+)?)[[:space:]]*([^[:space:]].*)$');
+        if m is null or m[1]::numeric <= 0 then
+          raise exception '단위 "%": 하위 단위 앞에 상위 단위 1개에 든 개수를 적으세요. (예: box > 10 pkg)', trim(r->>'unit');
+        end if;
+        v_factor := v_factor * m[1]::numeric;
+        v_unit := trim(m[3]);
+      end loop;
+      r := r || jsonb_build_object('unit', coalesce(v_base, ''));
       if coalesce(trim(r->>'cat_no'), '') <> '' then
         -- Cat# 있음: 회사 + Cat# 가 같아야 같은 제품 (Cat# 가 다르면 이름이 같아도 다른 제품)
         select id into v_prod from public.products where company = trim(r->>'company') and cat_no = trim(r->>'cat_no');
@@ -1257,14 +1272,21 @@ begin
       if v_prod is null then
         v_prod := public.save_product(r - 'id');
         n_prod := n_prod + 1;
+      else
+        select unit into v_punit from public.products where id = v_prod;
+        if lower(v_punit) <> lower(v_base) then
+          raise exception '이 제품의 기본 단위는 "%"입니다. 단위를 "%"로 적거나, 하위 단위면 "% > 개수 %"처럼 적으세요.', v_punit, v_punit, v_punit, v_unit;
+        end if;
+        v_base := v_punit;
+        if v_factor = 1 then v_unit := v_punit; end if;
       end if;
       v_qty := coalesce(nullif(r->>'qty','')::numeric, 0);
       if v_qty > 0 then
         v_loc := public._location_by_path(r->>'location');
         if v_loc is null then raise exception '수량이 있으면 보관위치가 필요합니다.'; end if;
-        perform public.receive(jsonb_build_object('product_id', v_prod, 'lot_no', r->>'lot_no',
+        perform public._receive_impl(jsonb_build_object('product_id', v_prod, 'lot_no', r->>'lot_no',
                  'expiry_date', r->>'expiry_date', 'status', r->>'status', 'location_id', v_loc,
-                 'qty', v_qty, 'note', '엑셀 일괄등록'));
+                 'qty', v_qty, 'note', '엑셀 일괄등록', '_lot_unit', v_unit, '_lot_factor', v_factor), null);
         n_recv := n_recv + 1;
       end if;
       ok := ok + 1;

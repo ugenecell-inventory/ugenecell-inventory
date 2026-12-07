@@ -175,9 +175,9 @@ test('엑셀 미리보기: Cat# 비움은 회사+제품명으로 같은 제품 �
   const { planImport, normKey } = await import('../js/pages/excel.js');
   assert.equal(normKey(' Filter  Tip 200 '), 'filtertip200');
   const products = [
-    { company: 'Axygen', name: 'Filter tip 200', cat_no: 'TF-200' },
-    { company: 'Bio-Rad', name: 'Plate', cat_no: 'P1' }, { company: 'Bio-Rad', name: 'Plate', cat_no: 'P2' },
-    { company: '자체', name: '대조 DNA', cat_no: 'NC-AB12' },
+    { company: 'Axygen', name: 'Filter tip 200', cat_no: 'TF-200', unit: 'ea' },
+    { company: 'Bio-Rad', name: 'Plate', cat_no: 'P1', unit: 'ea' }, { company: 'Bio-Rad', name: 'Plate', cat_no: 'P2', unit: 'ea' },
+    { company: '자체', name: '대조 DNA', cat_no: 'NC-AB12', unit: 'ea' },
   ];
   const row = (o) => ({ category: '소모품', subcategory: '', unit: 'ea', qty: '1', location: '선반', lot_no: '', expiry_date: '', status: '', min_stock: '', cat_no: '', ...o });
   const res = planImport([
@@ -197,4 +197,25 @@ test('엑셀 미리보기: Cat# 비움은 회사+제품명으로 같은 제품 �
   assert.equal(res[5].plan, '기존 제품에 추가');
   assert.equal(res[6].plan, '새 제품');
   assert.match(res[6].warn, /NC-AB12/);
+});
+
+test('엑셀 미리보기: 단위 "box > 10 pkg" 환산 표시, 개수 없음·기본 단위 다름·행마다 다른 개수는 오류', async () => {
+  const { planImport, parseUnit } = await import('../js/pages/excel.js');
+  assert.deepEqual(parseUnit('box > 10 pkg > 5 tube'), { base: 'box', unit: 'tube', factor: 50 });
+  assert.deepEqual(parseUnit('box'), { base: 'box', unit: 'box', factor: 1 });
+  assert.match(parseUnit('box > pkg').err, /개수 필요/);
+  const products = [{ company: 'K', name: 'Kit', cat_no: 'K1', unit: 'box' }];
+  const row = (o) => ({ category: '소모품', subcategory: '', name: 'Kit', company: 'K', cat_no: 'K1', qty: '1', location: '선반', lot_no: '', expiry_date: '', status: '', min_stock: '', ...o });
+  const res = planImport([
+    row({ unit: 'box > 10 pkg', qty: '4' }),
+    row({ unit: 'pkg' }),
+    row({ unit: 'box > pkg' }),
+    row({ cat_no: 'N1', name: 'New', unit: 'case > 12 ea', qty: '6' }),
+    row({ cat_no: 'N1', name: 'New', unit: 'case > 10 ea', qty: '1' }),
+  ].map((r, i) => ({ ...r, _row: i + 2 })), products);
+  assert.equal(res[0].plan, '기존 제품에 추가 · 4 pkg = 0.4 box (1 box = 10 pkg)');
+  assert.match(res[1].errs.join(), /기본 단위는 "box"/);
+  assert.match(res[2].errs.join(), /개수 필요/);
+  assert.match(res[3].errs.join(), /행마다 다름 \(5행 case > 12 ea, 6행 case > 10 ea\)/);
+  assert.equal(res[4].errs.length, 1);
 });
