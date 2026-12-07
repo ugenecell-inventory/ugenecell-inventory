@@ -1,12 +1,15 @@
 // 재고 현황: 왼쪽 보관위치 트리 + 재고 목록, 드래그 앤 드롭으로 이동/소분
 import { store, esc, $, $$, fmtQty, expiryBadge, statusBadge, locationTree, descendantIds, locationPath, options,
-  categoryFilterOptions, matchCategory, catTag, STATUSES, debounce, daysUntil, warnDays, modal, toast, refreshAlertBadge } from '../ui.js';
+  categoryFilterOptions, matchCategory, catTag, STATUSES, debounce, daysUntil, warnDays, modal, toast, refreshAlertBadge, isAutoCat, hashParam } from '../ui.js';
 import { actionSelect, runAction, openFefoIssue, scanAndIssue } from '../actions.js';
 import { icon } from '../icons.js';
 
-const state = { loc: null, q: '', category: '', status: '', expiring: false, view: 'lot', open: new Set(), locOpen: null };   // locOpen: 펼친 보관위치 id
+const state = { loc: null, q: '', category: '', status: '', expiring: false, todo: '', view: 'lot', open: new Set(), locOpen: null };
+// 정리 필요: 처음 자료를 일단 올린 뒤 채워 넣을 것들
+const TODO = { lot: ['Lot 없음', (r) => !r.lot_no], exp: ['유효기간 없음', (r) => !r.expiry_date], cat: ['Cat# 없음 (자동 코드)', (r) => isAutoCat(r.cat_no)] };   // locOpen: 펼친 보관위치 id
 
 export async function render(root) {
+  if (Object.hasOwn(TODO, hashParam('todo') ?? '')) { state.todo = hashParam('todo'); state.loc = null; }   // 대시보드의 "정리 필요"에서 옴
   root.innerHTML = `
     <div class="stock-layout">
       <aside class="loc-panel card">
@@ -21,6 +24,7 @@ export async function render(root) {
           <select id="f-cat">${categoryFilterOptions(state.category)}</select>
           <select id="f-status">${options(STATUSES, state.status, '전체 상태')}</select>
           <label class="check"><input type="checkbox" id="f-exp" ${state.expiring ? 'checked' : ''}> 유효기간 임박/만료</label>
+          <select id="f-todo" title="처음 자료를 올린 뒤 채워 넣을 재고만 보기. Lot·유효기간은 행의 '작업 ▾ > Lot 정보 수정'에서 넣습니다."><option value="">정리 필요…</option>${Object.entries(TODO).map(([k, [label]]) => `<option value="${k}" ${state.todo === k ? 'selected' : ''}>${label}</option>`).join('')}</select>
           <button class="btn" id="f-fefo" title="유효기간 빠른 재고부터 자동 차감">${icon('clock', 16)} FEFO 출고</button>
           <a class="btn primary" href="#/receive">${icon('plus', 16)} 입고</a>
         </div>
@@ -43,6 +47,7 @@ export async function render(root) {
       matchCategory(state.category, r.category, r.subcategory) &&
       (!state.status || r.status === state.status) &&
       (!state.expiring || (r.expiry_date && daysUntil(r.expiry_date) <= warnDays())) &&
+      (!state.todo || TODO[state.todo][1](r)) &&
       (!q || [r.name, r.company, r.cat_no, r.lot_no, r.spec, r.cas_no, r.category, r.subcategory].some((v) => String(v || '').toLowerCase().includes(q))));
   };
 
@@ -77,7 +82,7 @@ export async function render(root) {
     if (!root.isConnected) return;
     drawTree();
     const list = filtered();
-    $('#stock-title').innerHTML = `<b>${state.loc ? esc(locationPath(state.loc)) : '전체 위치'}</b> <span class="muted">· ${list.length}건</span>`;
+    $('#stock-title').innerHTML = `<b>${state.loc ? esc(locationPath(state.loc)) : '전체 위치'}</b> <span class="muted">· ${list.length}건</span>${state.todo ? ` <span class="badge orange">${TODO[state.todo][0]}만 표시</span> <span class="muted small">${state.todo === 'cat' ? '제품 메뉴의 "제품 정보 수정"에서 Cat#를 넣으세요' : '행의 "작업 ▾ > Lot 정보 수정"에서 넣으세요'}</span>` : ''}`;
     const tb = $('#stock-table tbody');
     if (!list.length) { tb.innerHTML = `<tr><td colspan="7" class="muted center">표시할 재고가 없습니다.</td></tr>`; return; }
     const lotRow = (r, child = false) => `
@@ -121,6 +126,7 @@ export async function render(root) {
   $('#f-cat').addEventListener('change', (e) => { state.category = e.target.value; draw(); });
   $('#f-status').addEventListener('change', (e) => { state.status = e.target.value; draw(); });
   $('#f-exp').addEventListener('change', (e) => { state.expiring = e.target.checked; draw(); });
+  $('#f-todo').addEventListener('change', (e) => { state.todo = e.target.value; draw(); });
 
   $('#f-scan').addEventListener('click', async () => after(await scanAndIssue()));
   root.querySelectorAll('input[name=view]').forEach((x) => x.addEventListener('change', () => { state.view = x.value; draw(); }));

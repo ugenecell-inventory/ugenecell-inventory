@@ -205,6 +205,11 @@ export async function refreshBootstrap() {
   return b;
 }
 
+// Cat# 없이 등록되어 자동 코드(NC-)가 붙은 제품인지 (나중에 진짜 Cat# 를 넣어 정리할 대상)
+export const isAutoCat = (c) => /^NC-/i.test(String(c || ''));
+// 주소의 ?이름=값 (예: #/stock?todo=lot)
+export const hashParam = (k) => new URLSearchParams(location.hash.split('?')[1] || '').get(k);
+
 // ---------- 분류 (대분류 + 선택 세부분류, 관리자가 편집) ----------
 export function categoryNames(includeHidden = false) {
   return store.categories.filter((c) => includeHidden || c.active).map((c) => c.name);

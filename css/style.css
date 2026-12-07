@@ -529,3 +529,6 @@ label.unit-rel select { height: 30px; padding: 0 6px; }
 /* 버전 알림 띠 (새 버전 있음 / DB 갱신 필요) */
 .sys-banner { background: var(--orange-soft); color: var(--orange); padding: 8px 16px; font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--orange); }
 .sys-banner .btn { text-decoration: none; }
+
+/* 대시보드: 정리 필요 (Cat# 없는 제품, Lot 없는 재고) */
+.todo-note { margin: -8px 0 18px; padding: 8px 12px; border-radius: 8px; background: var(--gray-soft); color: var(--text); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }

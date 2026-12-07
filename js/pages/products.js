@@ -1,14 +1,15 @@
 // 제품 목록 (제품별 총 재고 / 최소재고)
-import { store, isLowStock, stockText, esc, $, fmtQty, fmtDateTime, options, categoryFilterOptions, matchCategory, catTag, debounce, expiryBadge, statusBadge, locationPath, modal } from '../ui.js';
+import { store, isAutoCat, hashParam, isLowStock, stockText, esc, $, fmtQty, fmtDateTime, options, categoryFilterOptions, matchCategory, catTag, debounce, expiryBadge, statusBadge, locationPath, modal } from '../ui.js';
 import { icon } from '../icons.js';
 import { registerByBarcode, bulkBarcodeRegister } from '../barcode-register.js';
 import { openOrderRequest } from './orders.js';
 import { auditList } from './history.js';
 import { openFefoIssue, openProductModal, actionSelect, runAction } from '../actions.js';
 
-const state = { q: '', category: '', low: false, inactive: false };
+const state = { q: '', category: '', low: false, inactive: false, auto: false };
 
 export async function render(root) {
+  if (hashParam('todo') === 'cat') state.auto = true;   // 대시보드의 "정리 필요"에서 옴
   root.innerHTML = `
     <section class="card">
       <div class="toolbar">
@@ -16,6 +17,7 @@ export async function render(root) {
         <select id="p-cat">${categoryFilterOptions(state.category)}</select>
         <label class="check"><input type="checkbox" id="p-low" ${state.low ? 'checked' : ''}> 부족만</label>
         <label class="check"><input type="checkbox" id="p-inactive" ${state.inactive ? 'checked' : ''}> 미사용 포함</label>
+        <label class="check" title="Cat# 없이 등록되어 자동 코드(NC-)가 붙은 제품. 진짜 Cat#를 알게 되면 제품을 눌러 '제품 정보 수정'에서 넣으세요."><input type="checkbox" id="p-auto" ${state.auto ? 'checked' : ''}> Cat# 없음 <span id="p-auto-n"></span></label>
         <button class="btn" id="p-scan" title="박스 바코드를 찍어 제품 등록 (입고 없이)">${icon('camera', 16)} 바코드로 등록</button>
         <button class="btn" id="p-bulk" title="여러 박스를 연달아 찍어 한 번에 등록">${icon('barcode', 16)} 연속 스캔 등록</button>
         <button class="btn primary" id="p-new">${icon('plus', 16)} 새 제품</button>
@@ -34,14 +36,16 @@ export async function render(root) {
     if (!root.isConnected) return;
     const q = state.q.trim().toLowerCase();
     const list = rows.filter((p) => (state.inactive || p.active) && matchCategory(state.category, p.category, p.subcategory) &&
-      (!state.low || isLow(p)) &&
+      (!state.low || isLow(p)) && (!state.auto || isAutoCat(p.cat_no)) &&
       (!q || [p.name, p.company, p.cat_no, p.cas_no, p.spec, p.category, p.subcategory, p.gtin].some((v) => String(v || '').toLowerCase().includes(q))));
-    $('#p-count').textContent = `${list.length}개 제품`;
+    const autoN = rows.filter((p) => p.active && isAutoCat(p.cat_no)).length;
+    $('#p-auto-n').textContent = autoN ? `(${autoN})` : '';
+    $('#p-count').textContent = `${list.length}개 제품${state.auto ? ' · Cat# 없이 등록된 제품입니다. 진짜 Cat#를 알면 제품을 눌러 "제품 정보 수정"에서 넣으세요.' : ''}`;
     $('#p-table tbody').innerHTML = list.length ? list.map((p) => `
       <tr data-id="${p.id}" class="clickable ${p.active ? '' : 'inactive'}">
         <td class="hide-card">${catTag(p.category, p.subcategory)}</td>
         <td class="card-title"><span class="show-card">${catTag(p.category, p.subcategory)}</span> <b>${esc(p.name)}</b>${p.hazard ? ` <span class="badge red" title="유해성">${esc(p.hazard)}</span>` : ''}${p.active ? '' : ' <span class="badge gray">미사용</span>'}</td>
-        <td data-label="회사">${esc(p.company)}</td><td data-label="Cat#">${esc(p.cat_no)}</td><td data-label="규격" class="small">${esc(p.spec)}</td>
+        <td data-label="회사">${esc(p.company)}</td><td data-label="Cat#">${isAutoCat(p.cat_no) ? `<span class="muted" title="Cat# 없이 등록 (자동 코드 ${esc(p.cat_no)})">없음</span>` : esc(p.cat_no)}</td><td data-label="규격" class="small">${esc(p.spec)}</td>
         <td data-label="사용 가능" class="num ${isLow(p) ? 'low' : ''}">${stockText(p)}</td>
         <td data-label="최소" class="num muted">${p.min_stock > 0 ? fmtQty(p.min_stock) : '-'}</td>
         <td class="card-actions">${isLow(p) ? '<span class="badge red">부족</span>' : ''}</td>
@@ -52,6 +56,7 @@ export async function render(root) {
   $('#p-cat').addEventListener('change', (e) => { state.category = e.target.value; draw(); });
   $('#p-low').addEventListener('change', (e) => { state.low = e.target.checked; draw(); });
   $('#p-inactive').addEventListener('change', (e) => { state.inactive = e.target.checked; draw(); });
+  $('#p-auto').addEventListener('change', (e) => { state.auto = e.target.checked; draw(); });
   $('#p-new').addEventListener('click', async () => { if (await openProductModal()) load(); });
   $('#p-scan').addEventListener('click', async () => { if (await registerByBarcode()) load(); });
   $('#p-bulk').addEventListener('click', async () => { if (await bulkBarcodeRegister()) load(); });

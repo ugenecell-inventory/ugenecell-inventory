@@ -1,5 +1,5 @@
 // 대시보드
-import { store, categoryNames, esc, fmtQty, fmtDate, fmtDateTime, refreshAlertBadge, warnDays } from '../ui.js';
+import { store, categoryNames, esc, fmtQty, fmtDate, fmtDateTime, refreshAlertBadge, warnDays, isAutoCat } from '../ui.js';
 import { icon } from '../icons.js';
 import { openFefoIssue, scanAndIssue } from '../actions.js';
 
@@ -23,6 +23,8 @@ export async function render(root) {
   const active = products.filter((p) => p.active);
   const byCat = categoryNames(true).map((c) => [c, active.filter((p) => p.category === c).length]);
   const urgent = alerts.filter((a) => !a.ack).slice(0, 6);
+  // 정리 필요: 처음 자료를 일단 올린 뒤 채워 넣을 것 (있을 때만 표시)
+  const todo = [[active.filter((p) => isAutoCat(p.cat_no)).length, '#/products?todo=cat', 'Cat# 없는 제품', '개'], [stock.filter((s) => !s.lot_no).length, '#/stock?todo=lot', 'Lot 없는 재고', '건']].filter(([n]) => n);
   const stat = (href, ic, tone, label, value, foot) => `
     <a class="stat ${tone}" href="${href}">
       <span class="stat-ico">${icon(ic, 20)}</span>
@@ -48,6 +50,7 @@ export async function render(root) {
       <a class="btn" href="#/stock">${icon('boxes', 16)} 재고 현황 · 출고 · 이동</a>
       <a class="btn" href="#/excel">${icon('sheet', 16)} 엑셀 일괄등록</a>
     </div>
+    ${todo.length ? `<p class="todo-note small">${icon('clipboard', 14)} <b>정리 필요</b> ${todo.map(([n, href, label, u]) => `<a href="${href}">${label} ${n}${u}</a>`).join(' · ')} <span class="muted">— 급하지 않습니다. 알게 될 때 채워 넣으세요.</span></p>` : ''}
     <div class="cols">
       <section class="card">
         <div class="card-head"><h3>최근 기록</h3><a href="#/history" class="more">전체 보기 ${icon('arrowRight', 14)}</a></div>

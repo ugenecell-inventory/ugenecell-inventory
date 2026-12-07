@@ -7,7 +7,7 @@ import { setupDb, isoDate } from './helpers.mjs';
 const { store, refreshBootstrap } = await import('../js/ui.js');
 const { setSaver } = await import('../js/xlsx.js');
 const ex = await import('../js/exports.js');
-const { downloadTemplate } = await import('../js/pages/excel.js');
+const { downloadTemplate, headerKey, planImport } = await import('../js/pages/excel.js');
 
 const files = {};
 setSaver((name, buf) => { files[name] = buf; });
@@ -128,6 +128,31 @@ test('일괄등록 양식: 맑은 고딕(빈 입력칸 포함), 드롭다운, �
   assert.deepEqual(cs.getColumn(1).values.slice(2), ['시약', '소모품', '시료', '기타']);
   assert.deepEqual(cs.getColumn(4).values.slice(2), ['검체', '표준물질', '대조물질', '간섭물질']);
   assert.deepEqual(wb.getWorksheet('보관위치').getColumn(1).values.slice(2), ['냉동고', '냉동고 > 1칸', '상온 선반']);
+  // 작성예시: 자주 묻는 경우(Cat# 비움, 박스와 낱개, 같은 제품의 다른 위치)가 예시 행으로 들어 있고, 그대로 올려도 오류가 없음
+  const exs = wb.getWorksheet('작성예시');
+  const eh = exs.getRow(1).values.map((h) => headerKey(h));
+  const exRows = [];
+  exs.eachRow((row, n) => { if (n > 1) exRows.push(Object.fromEntries(eh.map((k, i) => [k, row.getCell(i).value ?? '']).filter(([k]) => k))); });
+  assert.ok(exRows.some((r) => r.cat_no === '' && r.lot_no === ''), 'Cat#·Lot 을 비운 예시');
+  const kit = exRows.filter((r) => r.name === 'DNA Extraction Kit');
+  assert.deepEqual(kit.map((r) => r.unit), ['box', 'box > 10 pkg']);
+  assert.notEqual(kit[0].location, kit[1].location);
+  const plan = planImport(exRows.map((r, i) => ({ subcategory: '', lot_no: '', expiry_date: '', status: '', min_stock: '', ...r, qty: String(r.qty), _row: i + 2,
+    expiry_date: r.expiry_date instanceof Date ? r.expiry_date.toISOString().slice(0, 10) : '' })), []);
+  assert.deepEqual(plan.flatMap((p) => p.errs), []);
+  assert.equal(plan[5].plan, '6행의 새 제품에 추가 · 4 pkg = 0.4 box (1 box = 10 pkg)');
+});
+
+test('엑셀 오류 문구가 고칠 곳을 알려 줌, 자동 코드(Cat# 없음) 판별', async () => {
+  const { isAutoCat } = await import('../js/ui.js');
+  assert.deepEqual(['NC-AB12CD34', 'nc-1', 'TF-200', '', null].map(isAutoCat), [true, true, false, false, false]);
+  const row = { category: '없는분류', subcategory: '', name: 'X', company: 'Y', cat_no: '', unit: 'ea', qty: '1', location: '', lot_no: '', expiry_date: 'INVALID:13월', status: '', min_stock: '', _row: 2 };
+  const msg = planImport([row], [])[0].errs.join(' | ');
+  assert.match(msg, /"없는분류"를 새로 쓰려면 관리 > 분류에서 먼저 추가/);
+  assert.match(msg, /모르면 비워 두기/);
+  assert.match(msg, /"상위 > 하위"로 적으면 자동 생성/);
+  const sub = planImport([{ ...row, category: '시료', subcategory: '없는세부', location: '선반', expiry_date: '' }], [])[0].errs.join();
+  assert.match(sub, /비워 두거나, 관리 > 분류에서 먼저 추가/);
 });
 
 test('엑셀 제목행 글자 대비(흰 글자 유지)와 필수 열 표시', async () => {

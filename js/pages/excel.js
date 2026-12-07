@@ -92,6 +92,10 @@ export async function downloadTemplate() {
     { category: '시약', name: 'TaqMan Fast Advanced Master Mix', company: 'Thermo Fisher', cat_no: '4444557', unit: '병', qty: 3, lot_no: 'A1234', expiry_date: new Date(Date.UTC(2027, 2, 31)), status: '미개봉', location: loc0, spec: '5 mL', min_stock: 2 },
     { category: '소모품', name: 'Filter tip 200 µL', company: 'Axygen', cat_no: 'TF-200-R-S', unit: 'rack', qty: 10, status: '미개봉', location: loc1, spec: '96/rack', min_stock: 5 },
     { category: '시료', subcategory: subNames('시료').includes('대조물질') ? '대조물질' : '', name: '양성 대조 DNA', company: '자체', cat_no: 'PC-2026-01', unit: 'tube', qty: 12, status: '소분', location: loc0, spec: '100 µL', description: '환자정보 입력 금지', min_stock: 0 },
+    // 자주 묻는 경우: Cat#·Lot 을 모를 때 / 같은 제품을 박스와 낱개로 / 같은 제품이 다른 위치에도 있을 때
+    { category: '소모품', name: 'Microtube 1.5 mL', company: 'Eppendorf', cat_no: '', unit: 'bag', qty: 4, location: loc1, note: '예시: Cat#·Lot·유효기간을 모르면 비워 둠 (Cat#는 자동 코드)' },
+    { category: '시약', name: 'DNA Extraction Kit', company: 'QIAGEN', cat_no: '51304', unit: 'box', qty: 3, status: '미개봉', location: loc0, min_stock: 2, note: '예시: 박스째 3 box' },
+    { category: '시약', name: 'DNA Extraction Kit', company: 'QIAGEN', cat_no: '51304', unit: 'box > 10 pkg', qty: 4, status: '개봉', location: loc1, note: '예시: 같은 제품의 낱개 4 pkg (1 box = 10 pkg), 다른 위치 → 한 제품의 재고로 합쳐짐' },
   ], { color: 'FFB0BCC8', required: COLUMNS.map(([, , req], i) => (req ? i + 1 : 0)).filter(Boolean) });
   ex.getColumn(col('expiry_date')).numFmt = 'yyyy-mm-dd';
   // 5) 작성방법
@@ -182,13 +186,13 @@ function validate(r) {
   const errs = [];
   for (const [label, key, req] of COLUMNS) if (req && (r[key] === '' || r[key] === undefined)) errs.push(`${label} 누락`);
   const cats = categoryNames();
-  if (r.category && !cats.includes(r.category)) errs.push(`분류는 ${cats.join('/')} 중 하나`);
-  if (r.subcategory && r.category && cats.includes(r.category) && !subNames(r.category).includes(r.subcategory)) errs.push(`"${r.category}"에 "${r.subcategory}" 세부분류 없음`);
+  if (r.category && !cats.includes(r.category)) errs.push(`분류는 ${cats.join('/')} 중 하나 ("${r.category}"를 새로 쓰려면 관리 > 분류에서 먼저 추가)`);
+  if (r.subcategory && r.category && cats.includes(r.category) && !subNames(r.category).includes(r.subcategory)) errs.push(`"${r.category}"에 "${r.subcategory}" 세부분류 없음 (비워 두거나, 관리 > 분류에서 먼저 추가)`);
   if (r.status && !STATUSES.includes(r.status)) errs.push(`관리상태는 ${STATUSES.join('/')} 중 하나`);
   if (r.qty !== '' && (isNaN(Number(r.qty)) || Number(r.qty) < 0)) errs.push('수량은 0 이상 숫자');
   if (r.min_stock !== '' && isNaN(Number(r.min_stock))) errs.push('최소재고는 숫자');
-  if (String(r.expiry_date).startsWith('INVALID')) errs.push('유효기간 형식(YYYY-MM-DD)');
-  if (Number(r.qty) > 0 && !r.location) errs.push('수량이 있으면 보관위치 필요');
+  if (String(r.expiry_date).startsWith('INVALID')) errs.push('유효기간 형식(YYYY-MM-DD, 모르면 비워 두기)');
+  if (Number(r.qty) > 0 && !r.location) errs.push('수량이 있으면 보관위치 필요 (없는 위치는 "상위 > 하위"로 적으면 자동 생성)');
   return errs;
 }
 
