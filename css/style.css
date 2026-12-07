@@ -205,6 +205,9 @@ body.is-dragging .loc-node[data-loc]:not([data-loc=""]) { border-color: var(--li
 .loc-admin li { border-radius: 6px; }
 .loc-admin li .grip { cursor: grab; color: var(--muted); padding: 0 4px; user-select: none; font-size: 15px; }
 .loc-admin li.dragging { opacity: .4; }
+.loc-admin li[data-id]:hover { background: color-mix(in srgb, var(--brand) 11%, transparent); }
+.loc-admin li.drop-before { box-shadow: inset 0 3px 0 var(--brand); }
+.loc-admin li.drop-after { box-shadow: inset 0 -3px 0 var(--brand); }
 .loc-admin li.drop { outline: 1.5px dashed var(--brand); outline-offset: -2px; background: var(--brand-soft); }
 .loc-root-drop { display: none; margin: 6px 0; padding: 10px; text-align: center; border: 1.5px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 13px; }
 .loc-dragging .loc-root-drop { display: block; }
