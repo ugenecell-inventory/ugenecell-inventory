@@ -1,5 +1,5 @@
 // 관리: 사용자 승인/권한, 보관위치, 설정
-import { store, esc, $, $$, fmtDateTime, modal, toast, confirmBox, locationTree, locationOptions, refreshBootstrap, refreshAlertBadge } from '../ui.js';
+import { store, esc, $, $$, fmtDateTime, modal, toast, confirmBox, locationTree, locationOptions, descendantIds, refreshBootstrap, refreshAlertBadge } from '../ui.js';
 import { displayId } from '../login-id.js';
 
 let tab = 'users';
@@ -77,9 +77,11 @@ async function locations(el) {
   const siblings = (l) => tree.filter((x) => (x.parent_id ?? null) === (l.parent_id ?? null));
   el.innerHTML = `
     <div class="row-between"><h3>보관위치</h3><button class="btn primary" data-add="">+ 최상위 위치 추가</button></div>
-    <p class="hint">예: 냉동고 -20℃ > 2칸 > 박스 A 처럼 계층으로 만들 수 있습니다. ↑ ↓ 로 같은 단계 안의 순서를 바꿀 수 있습니다(재고 화면에도 이 순서로 표시). 재고가 남은 위치는 삭제할 수 없고, 기록이 있는 위치는 숨김 처리됩니다.</p>
+    <p class="hint">예: 냉동고 -20℃ > 2칸 > 박스 A 처럼 계층으로 만들 수 있습니다. ↑ ↓ 로 같은 단계 안의 순서를 바꿀 수 있습니다(재고 화면에도 이 순서로 표시). <b>⠿ 를 잡고 다른 위치 위에 놓으면</b> 그 아래로, 맨 위 칸에 놓으면 최상위로 옮겨집니다(하위 위치·재고도 함께, PC). 휴대폰에서는 수정 → 상위 위치를 바꾸세요. 재고가 남은 위치는 삭제할 수 없고, 기록이 있는 위치는 숨김 처리됩니다.</p>
+    <div class="loc-root-drop" data-drop-root>여기에 놓으면 <b>최상위</b>로 옮깁니다</div>
     <ul class="loc-admin">${tree.map((l) => `
-      <li style="padding-left:${l.depth * 22}px" class="${l.active ? '' : 'inactive'}">
+      <li style="padding-left:${l.depth * 22}px" class="${l.active ? '' : 'inactive'}" data-id="${l.id}" draggable="true">
+        <span class="grip" title="끌어서 다른 위치 아래로 옮기기">⠿</span>
         <span class="grow">${l.depth ? '└ ' : ''}<b>${esc(l.name)}</b> ${l.note ? `<span class="muted small">${esc(l.note)}</span>` : ''} ${l.active ? '' : '<span class="badge gray">숨김</span>'}</span>
         <span class="order-btns">
           <button class="btn sm icon" data-up="${l.id}" title="위로" aria-label="위로" ${siblings(l)[0].id === l.id ? 'disabled' : ''}>↑</button>
@@ -137,6 +139,57 @@ async function locations(el) {
       }
     } catch (err) { toast(err.message, 'error'); }
     if (done !== undefined) locations(el);
+  };
+
+  // 끌어다 놓기: 위치(하위 포함)를 다른 위치 아래나 최상위로 옮김
+  let dragId = null;
+  const target = (e) => e.target.closest('li[data-id], [data-drop-root]');
+  const canDrop = (t) => {
+    if (!t || !dragId) return false;
+    if (t.dataset.dropRoot !== undefined) return true;
+    return !descendantIds(dragId).has(Number(t.dataset.id));   // 자기 자신·하위로는 불가
+  };
+  const clear = () => el.querySelectorAll('.drop').forEach((x) => x.classList.remove('drop'));
+  el.ondragstart = (e) => {
+    const li = e.target.closest?.('li[data-id]'); if (!li) return;
+    dragId = Number(li.dataset.id);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', li.dataset.id);
+    li.classList.add('dragging'); el.classList.add('loc-dragging');
+  };
+  el.ondragend = () => {
+    dragId = null; clear();
+    el.querySelectorAll('.dragging').forEach((x) => x.classList.remove('dragging'));
+    el.classList.remove('loc-dragging');
+  };
+  el.ondragover = (e) => {
+    const t = target(e);
+    if (!canDrop(t)) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+    if (!t.classList.contains('drop')) { clear(); t.classList.add('drop'); }
+  };
+  el.ondragleave = (e) => { const t = target(e); if (t && !t.contains(e.relatedTarget)) t.classList.remove('drop'); };
+  el.ondrop = async (e) => {
+    const t = target(e);
+    if (!canDrop(t)) return;
+    e.preventDefault();
+    const l = store.locations.find((x) => x.id === dragId);
+    const to = t.dataset.dropRoot !== undefined ? null : Number(t.dataset.id);
+    el.ondragend();
+    if (!l || (l.parent_id ?? null) === to) { toast('이미 그 위치 아래에 있습니다.'); return; }
+    const kids = descendantIds(l.id).size - 1;
+    const toName = to ? esc(store.locations.find((x) => x.id === to)?.path ?? '') : '최상위';
+    const ok = await confirmBox('위치 옮기기',
+      `<b>${esc(l.path)}</b> 를 <b>${toName}</b>${to ? ' 아래' : ''}로 옮길까요?<br><br>` +
+      `${kids ? `하위 위치 ${kids}개와 ` : ''}그 안의 재고가 모두 함께 옮겨집니다. 지난 입출고 기록은 그대로 남습니다.`, { label: '옮기기' });
+    if (!ok) return;
+    const sib = store.locations.filter((x) => (x.parent_id ?? null) === to);
+    try {
+      await store.api.rpc('save_location', { p: { id: l.id, name: l.name, parent_id: to, note: l.note, active: l.active,
+        sort_order: sib.length ? Math.max(...sib.map((x) => x.sort_order)) + 10 : 10 } });
+      toast('옮겼습니다.');
+      locations(el);
+    } catch (err) { toast(err.message, 'error'); }
   };
 }
 

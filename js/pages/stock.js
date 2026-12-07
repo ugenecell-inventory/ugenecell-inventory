@@ -52,7 +52,7 @@ export async function render(root) {
     const tree = locationTree();
     const total = (id) => [...descendantIds(id)].reduce((s, x) => s + (counts.get(x) || 0), 0);
     const hasKids = new Set(tree.map((l) => l.parent_id).filter(Boolean));
-    if (!state.locOpen) state.locOpen = new Set(tree.filter((l) => l.depth === 0).map((l) => l.id));   // 처음엔 최상위만 펼침
+    if (!state.locOpen) state.locOpen = new Set();   // 처음엔 모두 접힘 (최상위만 보임)
     // 접힌 위치의 하위는 숨김 (트리는 깊이 우선 순서)
     let hideBelow = Infinity;
     const visible = tree.filter((l) => {

@@ -201,6 +201,15 @@ body.is-dragging .loc-node[data-loc]:not([data-loc=""]) { border-color: var(--li
 .loc-all { display: flex; align-items: center; gap: 6px; }
 .tw-all { border: 0; background: none; padding: 0 2px; color: var(--muted); font-size: 11.5px; cursor: pointer; }
 .tw-all:hover { color: var(--brand); text-decoration: underline; }
+/* 관리 > 보관위치: 끌어서 상위 바꾸기 */
+.loc-admin li { border-radius: 6px; }
+.loc-admin li .grip { cursor: grab; color: var(--muted); padding: 0 4px; user-select: none; font-size: 15px; }
+.loc-admin li.dragging { opacity: .4; }
+.loc-admin li.drop { outline: 1.5px dashed var(--brand); outline-offset: -2px; background: var(--brand-soft); }
+.loc-root-drop { display: none; margin: 6px 0; padding: 10px; text-align: center; border: 1.5px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 13px; }
+.loc-dragging .loc-root-drop { display: block; }
+.loc-root-drop.drop { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+@media (hover: none) { .loc-admin li .grip { display: none; } }
 .stock-title { margin: 2px 0 6px; }
 tr[draggable=true] { cursor: grab; }
 tr.dragging { opacity: .4; }
