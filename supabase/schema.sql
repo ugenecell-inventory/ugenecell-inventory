@@ -1218,16 +1218,42 @@ begin
   return cur;
 end $$;
 
+-- 이름 비교용: 대소문자·띄어쓰기 차이 무시 (엑셀 화면 미리보기의 normKey 와 같은 규칙)
+create or replace function public._norm_key(t text) returns text
+language sql immutable as $$
+  select lower(regexp_replace(coalesce(t, ''), '[[:space:]' || chr(160) || chr(12288) || ']+', '', 'g'));
+$$;
+
 drop function if exists public.import_rows(jsonb);
 create or replace function public.import_rows(rows jsonb, p_skip_errors boolean default false) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare me public.profiles := public._me(); r jsonb; i int := 0; v_prod bigint; v_loc bigint;
         n_prod int := 0; n_recv int := 0; v_qty numeric; errs jsonb := '[]'; ok int := 0;
+        v_n int; v_cats text; v_code text;
 begin
   for r in select * from jsonb_array_elements(rows) loop
     i := i + 1;
     begin   -- 줄마다 저장점: 실패한 줄만 되돌림
-      select id into v_prod from public.products where company = trim(r->>'company') and cat_no = trim(r->>'cat_no');
+      v_prod := null;
+      if coalesce(trim(r->>'cat_no'), '') <> '' then
+        -- Cat# 있음: 회사 + Cat# 가 같아야 같은 제품 (Cat# 가 다르면 이름이 같아도 다른 제품)
+        select id into v_prod from public.products where company = trim(r->>'company') and cat_no = trim(r->>'cat_no');
+      else
+        -- Cat# 없음: 회사 + 제품명(대소문자·띄어쓰기 무시)이 같은 제품에 추가. 여러 개면 어느 것인지 알 수 없으므로 오류
+        select count(*), min(id), string_agg(cat_no, ', ' order by cat_no) into v_n, v_prod, v_cats
+          from public.products
+         where public._norm_key(company) = public._norm_key(r->>'company') and public._norm_key(name) = public._norm_key(r->>'name');
+        if v_n > 1 then
+          raise exception '회사·제품명이 같은 제품이 %개 있습니다 (Cat# %). 어느 제품인지 Cat#를 적어 주세요.', v_n, v_cats;
+        end if;
+        if v_prod is null then
+          loop   -- 자동 코드 (입고 화면의 "Cat# 없음"과 같은 NC- 형식)
+            v_code := 'NC-' || upper(substr(md5(gen_random_uuid()::text), 1, 8));
+            exit when not exists (select 1 from public.products where company = trim(r->>'company') and cat_no = v_code);
+          end loop;
+          r := r || jsonb_build_object('cat_no', v_code);
+        end if;
+      end if;
       if v_prod is null then
         v_prod := public.save_product(r - 'id');
         n_prod := n_prod + 1;

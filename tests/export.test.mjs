@@ -143,7 +143,7 @@ test('엑셀 제목행 글자 대비(흰 글자 유지)와 필수 열 표시', a
   const ws = wb.getWorksheet('입고목록');
   const head = ws.getRow(1).values.slice(1);
   const req = head.map((h, i) => [h, i + 1]).filter(([h]) => String(h).includes('(필수)'));
-  assert.deepEqual(req.map(([h]) => h), ['분류 (필수)', '제품명 (필수)', '회사 (필수)', 'Cat# (필수)', '단위 (필수)', '수량 (필수)']);
+  assert.deepEqual(req.map(([h]) => h), ['분류 (필수)', '제품명 (필수)', '회사 (필수)', '단위 (필수)', '수량 (필수)']);
   for (const [, c] of req) {
     assert.equal(ws.getCell(1, c).fill.fgColor.argb, 'FFC2410C', '필수 제목 주황');
     assert.equal(ws.getCell(250, c).fill.fgColor.argb, 'FFFFF8E1', '필수 입력칸 노랑');
@@ -169,4 +169,32 @@ test('제품 목록 내보내기 파일은 그대로 일괄등록에 올릴 수 
   const keys = head.map(headerKey).filter(Boolean);
   assert.deepEqual(keys.sort(), ['cas_no', 'cat_no', 'category', 'company', 'description', 'gtin', 'hazard', 'min_stock', 'name', 'note', 'spec', 'subcategory', 'unit'].sort());
   assert.ok(!keys.includes('status') && !keys.includes('qty'), '관리상태·수량으로 잘못 인식되는 열 없음');
+});
+
+test('엑셀 미리보기: Cat# 비움은 회사+제품명으로 같은 제품 판단, 앞 행이 만든 제품도 반영', async () => {
+  const { planImport, normKey } = await import('../js/pages/excel.js');
+  assert.equal(normKey(' Filter  Tip 200 '), 'filtertip200');
+  const products = [
+    { company: 'Axygen', name: 'Filter tip 200', cat_no: 'TF-200' },
+    { company: 'Bio-Rad', name: 'Plate', cat_no: 'P1' }, { company: 'Bio-Rad', name: 'Plate', cat_no: 'P2' },
+    { company: '자체', name: '대조 DNA', cat_no: 'NC-AB12' },
+  ];
+  const row = (o) => ({ category: '소모품', subcategory: '', unit: 'ea', qty: '1', location: '선반', lot_no: '', expiry_date: '', status: '', min_stock: '', cat_no: '', ...o });
+  const res = planImport([
+    row({ name: 'filter TIP 200', company: 'Axygen' }),          // 기존 1개 → 추가
+    row({ name: 'Plate', company: 'Bio-Rad' }),                  // 기존 2개 → 오류
+    row({ name: 'New Tube', company: 'E' }),                     // 없음 → 새 제품(자동 코드)
+    row({ name: 'New  tube', company: 'E' }),                    // 앞 행이 만든 제품에 추가
+    row({ name: 'Plate', company: 'Bio-Rad', cat_no: 'P3' }),    // Cat# 다름 → 새 제품
+    row({ name: 'Plate', company: 'Bio-Rad', cat_no: 'P1' }),    // 회사+Cat# 같음 → 추가
+    row({ name: '대조 DNA', company: '자체', cat_no: 'PC-1' }),  // 이름 같은 NC- 제품 있음 → 경고
+  ].map((r, i) => ({ ...r, _row: i + 2 })), products);
+  assert.equal(res[0].plan, '기존 제품에 추가 (Cat# TF-200)');
+  assert.match(res[1].errs.join(), /2개 \(Cat# P1, Cat# P2\)/);
+  assert.equal(res[2].plan, '새 제품 (자동 코드)');
+  assert.equal(res[3].plan, '4행의 새 제품에 추가');
+  assert.equal(res[4].plan, '새 제품');
+  assert.equal(res[5].plan, '기존 제품에 추가');
+  assert.equal(res[6].plan, '새 제품');
+  assert.match(res[6].warn, /NC-AB12/);
 });

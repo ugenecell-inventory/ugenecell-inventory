@@ -389,6 +389,39 @@ test('엑셀 부분 등록: 오류 줄만 빼고 나머지 등록, 오류 줄 �
   assert.ok(await t.ledgerOk());
 });
 
+test('엑셀 Cat# 비움: 회사+제품명이 같으면 같은 제품, 없으면 NC- 자동 코드, 여러 개면 오류', async () => {
+  const t = await setupDb();
+  await t.product({ name: 'Filter tip 200', company: 'Axygen', cat_no: 'TF-200' });
+  await t.product({ name: 'Plate', company: 'Bio-Rad', cat_no: 'P1' });
+  await t.product({ name: 'Plate', company: 'Bio-Rad', cat_no: 'P2' });
+  const base = { category: '소모품', unit: 'ea', qty: 1, lot_no: '', expiry_date: '' };
+  const res = await t.rpc('import_rows', { p_skip_errors: true, rows: [
+    { ...base, _row: 2, name: 'filter  TIP 200', company: 'Axygen', cat_no: '', location: '창고 > A' },
+    { ...base, _row: 3, name: 'New Tube', company: 'E', cat_no: '', location: '창고 > A' },
+    { ...base, _row: 4, name: 'new tube', company: 'E', location: '창고 > B' },          // 앞 행이 만든 제품, 다른 위치
+    { ...base, _row: 5, name: 'Plate', company: 'Bio-Rad', cat_no: '', location: '창고 > A' },
+    { ...base, _row: 6, name: 'New Tube', company: 'E', cat_no: 'NT-9', location: '창고 > A' }, // Cat# 있으면 다른 제품
+  ] });
+  assert.equal(res.ok, 4);
+  assert.deepEqual(res.errors.map((e) => e.row), [5]);
+  assert.match(res.errors[0].message, /2개 있습니다 \(Cat# P1, P2\)/);
+  assert.equal(res.new_products, 2);
+  const ps = await t.rpc('list_products');
+  assert.equal(ps.find((p) => p.cat_no === 'TF-200').total, 1, '기존 제품에 추가');
+  const tubes = ps.filter((p) => p.company === 'E');
+  assert.equal(tubes.length, 2);
+  const auto = tubes.find((p) => p.cat_no.startsWith('NC-'));
+  assert.match(auto.cat_no, /^NC-[0-9A-F]{8}$/);
+  assert.equal(auto.total, 2, '두 위치의 재고가 한 제품으로');
+  assert.equal(tubes.find((p) => p.cat_no === 'NT-9').total, 1);
+  // 다시 올려도 중복 제품이 생기지 않음
+  await t.rpc('import_rows', { rows: [{ ...base, name: 'FILTER tip 200', company: 'Axygen', location: '창고 > A' }] });
+  assert.equal((await t.rpc('list_products')).filter((p) => p.company === 'Axygen').length, 1);
+  // 이제 E / New Tube 는 Cat#별로 2개 → Cat# 없이 올리면 어느 것인지 몰라 오류
+  await rejects(t.rpc('import_rows', { rows: [{ ...base, name: 'NEW TUBE', company: 'E', location: '창고 > A' }] }), /2개 있습니다/);
+  assert.ok(await t.ledgerOk());
+});
+
 test('출고 용도: 직접 출고·FEFO 모두 저장, 최근 용도 목록', async () => {
   const t = await setupDb();
   const a = await t.loc('A');

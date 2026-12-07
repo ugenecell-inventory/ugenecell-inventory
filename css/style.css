@@ -514,3 +514,4 @@ label[hidden] { display: none; }
 .temp-pw code { font-size: 24px; font-weight: 700; letter-spacing: .12em; font-family: Consolas, 'Courier New', monospace; flex: 1; user-select: all; }
 
 .acked-note { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--orange-soft); color: var(--orange); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.warn-text { color: var(--orange); margin-top: 2px; }

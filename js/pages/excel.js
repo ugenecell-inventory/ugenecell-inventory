@@ -99,7 +99,10 @@ export async function downloadTemplate() {
     ['색 표시', '주황색 제목 + 연한 노란 칸 = 필수 입력 / 파란색 제목 + 흰 칸 = 선택 입력'],
     ['분류 (필수)', categoryNames().join(' / ') + '  (분류 추가·이름 변경은 앱의 관리 > 분류, "분류" 시트 참고)'],
     ['세부분류 (선택)', '필요할 때만 입력, 평소에는 비워 두기. 대분류에 속한 세부분류만 가능 (예: 시료 > 표준물질)'],
-    ['제품명·회사·Cat# (필수)', '회사+Cat# 조합으로 같은 제품을 구분합니다. 이미 있는 제품은 "등록된 제품" 시트에서 복사하면 중복 등록을 막을 수 있습니다. 시료는 회사=출처(예: 자체), Cat#=내부코드'],
+    ['제품명·회사 (필수)', '이미 있는 제품은 "등록된 제품" 시트에서 복사하면 중복 등록을 막을 수 있습니다. 시료는 회사=출처(예: 자체). 회사를 모르면 "미상"처럼 하나로 정해 적으세요'],
+    ['Cat# (선택)', '회사+Cat# 조합으로 같은 제품을 구분합니다. Cat#가 다르면 이름이 같아도 다른 제품. 시료는 내부코드'],
+    ['Cat# 비울 때', '회사+제품명(대소문자·띄어쓰기 무시)이 같은 제품이 있으면 그 제품에 추가, 없으면 NC- 자동 코드로 새 제품. 같은 이름의 제품이 Cat#별로 여러 개면 오류이니 Cat#를 적으세요. 나중에 Cat#를 알게 되면 앱의 제품 메뉴에서 고치면 됩니다'],
+    ['Lot·유효기간', '모르면 비워 두세요. Lot 없는 재고로 등록되고, 이후 입고부터 Lot을 넣어 관리하면 됩니다'],
     ['단위 (필수)', '병, kit, box, rack, tube 등. 최소재고의 기준 단위'],
     ['수량 (필수)', '입고 수량. 0이면 제품만 등록'],
     ['유효기간', 'YYYY-MM-DD (YYYY-MM 이면 그 달 말일로 처리)'],
@@ -121,7 +124,7 @@ export async function downloadTemplate() {
 
 // 엑셀 열 이름 ↔ 내부 필드
 const COLUMNS = [
-  ['분류', 'category', true], ['세부분류', 'subcategory'], ['제품명', 'name', true], ['회사', 'company', true], ['Cat#', 'cat_no', true],
+  ['분류', 'category', true], ['세부분류', 'subcategory'], ['제품명', 'name', true], ['회사', 'company', true], ['Cat#', 'cat_no'],
   ['단위', 'unit', true], ['수량', 'qty', true], ['Lot', 'lot_no'], ['유효기간', 'expiry_date'], ['관리상태', 'status'],
   ['보관위치', 'location'], ['규격/농도', 'spec'], ['CAS', 'cas_no'], ['유해성', 'hazard'], ['설명', 'description'],
   ['최소재고', 'min_stock'], ['비고', 'note'], ['GTIN', 'gtin'],
@@ -167,6 +170,45 @@ function validate(r) {
   return errs;
 }
 
+// 이름 비교용: 대소문자·띄어쓰기 차이 무시 (DB 의 _norm_key 와 같은 규칙)
+export const normKey = (s) => String(s ?? '').replace(/[\s\u00a0\u3000]+/g, '').toLowerCase();
+
+// 미리보기: 행마다 DB(import_rows)와 같은 규칙으로 "기존 제품에 추가 / 새 제품"을 미리 판단.
+// 위에서부터 차례로 보며, 앞 행이 새로 만들 제품도 뒤 행 판단에 반영한다.
+//   Cat# 있음 → 회사 + Cat# 가 같으면 같은 제품 (Cat# 가 다르면 이름이 같아도 다른 제품)
+//   Cat# 없음 → 회사 + 제품명이 같은 제품이 1개면 그 제품, 0개면 새 제품(NC- 자동 코드), 2개 이상이면 오류
+export function planImport(rows, products) {
+  const known = products.map((p) => ({ company: p.company, name: p.name, cat_no: p.cat_no }));
+  const label = (p) => (p.row ? `${p.row}행의 새 제품${p.cat_no ? ` Cat# ${p.cat_no}` : ''}` : `Cat# ${p.cat_no}`);
+  return rows.map((r) => {
+    const errs = validate(r);
+    let plan = '', warn = '';
+    if (!errs.length) {
+      const cat = String(r.cat_no ?? '').trim(), company = String(r.company).trim();
+      const sameName = known.filter((p) => normKey(p.company) === normKey(company) && normKey(p.name) === normKey(r.name));
+      if (cat) {
+        const hit = known.find((p) => p.company === company && p.cat_no === cat);
+        if (hit) plan = hit.row ? `${hit.row}행의 새 제품에 추가` : '기존 제품에 추가';
+        else {
+          plan = '새 제품';
+          const nc = sameName.filter((p) => p.auto || /^NC-/i.test(p.cat_no));
+          if (nc.length) warn = `이름이 같은 Cat# 없는 제품(${nc.map(label).join(', ')})과 따로 등록됩니다. 같은 제품이면 ${nc.some((p) => p.row) ? '그 행에도 Cat#를 적거나, ' : ''}그 제품의 Cat#를 제품 메뉴에서 먼저 고치세요.`;
+          known.push({ company, name: r.name, cat_no: cat, row: r._row });
+        }
+      } else if (sameName.length > 1) {
+        errs.push(`회사·제품명이 같은 제품이 ${sameName.length}개 (${sameName.map(label).join(', ')}): Cat#를 적어 주세요`);
+      } else if (sameName.length === 1) {
+        const p = sameName[0];
+        plan = p.row ? `${p.row}행의 새 제품에 추가` : `기존 제품에 추가 (Cat# ${p.cat_no})`;
+      } else {
+        plan = '새 제품 (자동 코드)';
+        known.push({ company, name: r.name, cat_no: '', auto: true, row: r._row });
+      }
+    }
+    return { r, errs, plan, warn };
+  });
+}
+
 export async function render(root) {
   root.innerHTML = `
     <div class="cols">
@@ -174,9 +216,10 @@ export async function render(root) {
         <h3>엑셀 일괄등록</h3>
         <ol class="steps">
           <li><button class="btn" id="x-template">양식 다운로드</button> 후 내용을 채웁니다.</li>
-          <li>필수: <b>분류, 제품명, 회사, Cat#, 단위, 수량</b>. 수량이 0이면 제품만 등록합니다.</li>
+          <li>필수: <b>분류, 제품명, 회사, 단위, 수량</b>. 수량이 0이면 제품만 등록합니다. Lot·유효기간은 몰라도 비워 두면 됩니다.</li>
           <li>보관위치는 <code>냉동고 -20℃ &gt; 1칸</code>처럼 <code>&gt;</code>로 구분합니다. 없는 위치는 자동으로 만들어집니다.</li>
-          <li>같은 회사 + Cat# 제품이 이미 있으면 기존 제품에 입고만 추가합니다.</li>
+          <li>같은 회사 + Cat# 제품이 이미 있으면 기존 제품에 입고만 추가합니다. Cat#가 다르면 이름이 같아도 다른 제품입니다.</li>
+          <li><b>Cat#를 비우면</b> 회사 + 제품명(대소문자·띄어쓰기 무시)이 같은 제품에 추가하고, 없으면 <code>NC-</code> 자동 코드로 새 제품을 만듭니다. 등록 전 미리보기의 "처리" 칸에서 확인하세요.</li>
         </ol>
         <label class="file-drop" id="x-drop">
           <input type="file" id="x-file" accept=".xlsx,.xls,.csv" hidden>
@@ -220,7 +263,7 @@ export async function render(root) {
           if (r.qty === '') r.qty = '0';
           return r;
         });
-      preview(rows, file.name);
+      preview(rows, file.name, await store.api.rpc('list_products'));
     } catch (err) { toast(err.message, 'error'); }
   };
   $('#x-file').addEventListener('change', (e) => { handleFile(e.target.files[0]); e.target.value = ''; });
@@ -229,8 +272,8 @@ export async function render(root) {
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); handleFile(e.dataTransfer.files[0]); });
 
-  const preview = (rows, name) => {
-    const checked = rows.map((r) => ({ r, errs: validate(r) }));
+  const preview = (rows, name, products) => {
+    const checked = planImport(rows, products);
     const bad = checked.filter((c) => c.errs.length).length;
     const good = rows.length - bad;
     $('#x-preview').innerHTML = `
@@ -238,11 +281,12 @@ export async function render(root) {
         <button class="btn primary" id="x-import" ${!good ? 'disabled' : ''}>${bad ? `오류 ${bad}행 빼고 ${good}행 등록` : `${good}행 등록`}</button></div>
       ${bad ? '<p class="hint">빨간 행은 등록되지 않습니다. 나머지를 먼저 등록하고, 오류 행은 엑셀에서 고친 뒤 그 행만 다시 올리면 됩니다.</p>' : ''}
       <div class="table-wrap tall"><table class="table compact">
-        <thead><tr><th>행</th><th>분류</th><th>제품명</th><th>회사</th><th>Cat#</th><th class="num">수량</th><th>단위</th><th>Lot</th><th>유효기간</th><th>보관위치</th><th>확인</th></tr></thead>
-        <tbody>${checked.map(({ r, errs }) => `<tr class="${errs.length ? 'err' : ''}">
-          <td>${r._row}</td><td>${esc(r.category)}${r.subcategory ? `<div class="muted small">${esc(r.subcategory)}</div>` : ''}</td><td>${esc(r.name)}</td><td>${esc(r.company)}</td><td>${esc(r.cat_no)}</td>
+        <thead><tr><th>행</th><th>분류</th><th>제품명</th><th>회사</th><th>Cat#</th><th class="num">수량</th><th>단위</th><th>Lot</th><th>유효기간</th><th>보관위치</th><th>처리</th></tr></thead>
+        <tbody>${checked.map(({ r, errs, plan, warn }) => `<tr class="${errs.length ? 'err' : ''}">
+          <td>${r._row}</td><td>${esc(r.category)}${r.subcategory ? `<div class="muted small">${esc(r.subcategory)}</div>` : ''}</td><td>${esc(r.name)}</td><td>${esc(r.company)}</td><td>${r.cat_no ? esc(r.cat_no) : '<span class="muted">(없음)</span>'}</td>
           <td class="num">${esc(r.qty)}</td><td>${esc(r.unit)}</td><td>${esc(r.lot_no)}</td><td>${esc(r.expiry_date)}</td><td class="small">${esc(r.location)}</td>
-          <td class="small">${errs.length ? `<span class="low">${esc(errs.join(', '))}</span>` : '✔'}</td></tr>`).join('')}</tbody>
+          <td class="small">${errs.length ? `<span class="low">${esc(errs.join(', '))}</span>`
+            : `${plan.startsWith('기존') ? '' : '<b>'}${esc(plan)}${plan.startsWith('기존') ? '' : '</b>'}${warn ? `<div class="warn-text">⚠ ${esc(warn)}</div>` : ''}`}</td></tr>`).join('')}</tbody>
       </table></div>`;
     $('#x-import')?.addEventListener('click', async (e) => {
       const msg = `${good}행을 등록합니다.${bad ? ` 오류 ${bad}행은 제외됩니다.` : ''}<br><span class="muted small">등록 중 문제가 생긴 행도 건너뛰고 결과에 표시합니다.</span>`;
