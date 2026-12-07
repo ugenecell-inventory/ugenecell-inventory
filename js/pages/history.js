@@ -1,7 +1,7 @@
 // 기록: 입출고 기록 / 변경 이력 / Lot 추적
 import { TYPE_COLOR } from './dashboard.js';
 import { exportTransactions, exportAudit, exportLotTrace } from '../exports.js';
-import { store, esc, $, $$, fmtQty, fmtDate, fmtDateTime, today, options, TX_TYPES, debounce, toast, catTag, statusBadge, expiryBadge } from '../ui.js';
+import { store, esc, $, $$, fmtQty, fmtDate, fmtDateTime, today, options, TX_TYPES, debounce, toast, catTag, statusBadge, expiryBadge, qtyUnit } from '../ui.js';
 
 // auto: 기간을 직접 바꾸기 전까지는 화면을 열 때마다 '최근 30일 ~ 오늘'로 다시 맞춤 (탭을 밤새 열어 둬도 오늘 기록이 보이도록)
 const state = { mode: 'tx', from: today(-30), to: today(), auto: true, type: '', entity: '', q: '', lotQ: '' };
@@ -71,7 +71,7 @@ export async function render(root) {
         <td data-label="유형"><span class="badge ${TYPE_COLOR[t.type] || 'gray'}">${esc(t.type)}</span></td>
         <td class="card-title"><b>${esc(t.product_name)}</b><div class="muted small">${esc(t.company)} · ${esc(t.cat_no)}</div></td>
         <td data-label="Lot"><a href="#/history?lot=${t.lot_id}" title="Lot 추적">${esc(t.lot_no || '-')}</a></td>
-        <td data-label="수량" class="num nowrap">${fmtQty(t.qty)} ${esc(t.unit)}${t.type === '소분' ? `<div class="muted small">→ ${fmtQty(t.child_qty)} ${esc(t.child_unit)}</div>` : ''}</td>
+        <td data-label="수량" class="num nowrap">${qtyUnit(t.qty, t.unit, { bold: false })}${t.type === '소분' ? `<div class="muted small">${qtyUnit(t.child_qty, t.child_unit, { bold: false, prefix: '→ ' })}</div>` : ''}</td>
         <td data-label="위치" class="small">${t.from_path ? esc(t.from_path) : ''}${t.to_path && t.to_path !== t.from_path ? ` → ${esc(t.to_path)}` : ''}</td>
         <td data-label="용도 · 비고" class="small">${purposeNote(t)}</td>
         <td data-label="사용자" class="small nowrap">${esc(t.user_name)}</td></tr>`).join('')
@@ -149,7 +149,7 @@ export async function render(root) {
         <tbody>${tr.lots.map((l) => `<tr class="${Number(l.id) === Number(tr.start) ? 'picked' : ''}">
           <td class="card-title"><b>${esc(l.lot_no || '-')}</b> ${l.parent_lot_id ? `<span class="badge purple">소분 ← ${esc(lotName.get(Number(l.parent_lot_id)) || '#' + l.parent_lot_id)}</span>` : ''}</td>
           <td data-label="유효기간">${expiryBadge(l.expiry_date)}</td><td data-label="상태">${statusBadge(l.status)}</td>
-          <td data-label="현재" class="num"><b>${fmtQty(l.qty)}</b> ${esc(l.unit)}</td>
+          <td data-label="현재" class="num">${qtyUnit(l.qty, l.unit)}</td>
           <td data-label="위치" class="small">${esc(l.locations || '-')}</td><td data-label="비고" class="small">${esc(l.note || '')}</td></tr>`).join('')}</tbody></table></div>
       <h4>이력 (시간순)</h4>
       <ul class="timeline">${timeline.map((x) => x.kind === 'tx' ? `<li>

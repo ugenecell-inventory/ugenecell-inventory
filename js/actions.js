@@ -1,5 +1,5 @@
 // 재고 작업 대화상자 (출고/이동/소분/상태변경/실사/폐기) 및 제품 등록/수정
-import { store, refreshPurposes, esc, fmtQty, modal, toast, locationOptions, locationPath, options, categorySelects, bindCategorySelects, STATUSES, statusBadge, fmtDate, daysUntil, debounce, expiryBadge, confirmNotCounting } from './ui.js';
+import { store, refreshPurposes, esc, fmtQty, modal, toast, locationOptions, locationPath, options, categorySelects, bindCategorySelects, STATUSES, statusBadge, fmtDate, daysUntil, debounce, expiryBadge, confirmNotCounting, qtyUnit } from './ui.js';
 import { icon } from './icons.js';
 import { attachProductPicker } from './picker.js';
 import { suggestFromBarcode, sourceNote } from './lookup.js';
@@ -164,7 +164,7 @@ export async function openFefoIssue(preset = {}) {
             <div class="fefo-head"><b>사용 가능 ${fmtQty(usable)} ${esc(plan.unit)}</b>${hasQty ? '' : ' <span class="muted">· 위에서부터 먼저 사용</span>'}
               ${expired || held ? `<span class="muted small"> · 제외: ${expired ? `만료 ${fmtQty(expired)}` : ''}${expired && held ? ', ' : ''}${held ? `보류/폐기대기 ${fmtQty(held)}` : ''}</span>` : ''}</div>
             <table class="table compact fefo-table"><thead><tr><th>순서</th><th>위치</th><th class="num">가용</th>${hasQty ? '<th class="num">차감</th>' : ''}<th>Lot · 유효기간</th></tr></thead><tbody>
-            ${plan.allocations.map((a, i) => `<tr><td class="center">${i + 1}</td><td><b>${esc(a.location_path)}</b></td><td class="num">${fmtQty(a.available)} ${esc(a.unit)}</td>${hasQty ? `<td class="num take"><b>${fmtQty(a.take)}</b></td>` : ''}
+            ${plan.allocations.map((a, i) => `<tr><td class="center">${i + 1}</td><td><b>${esc(a.location_path)}</b></td><td class="num">${qtyUnit(a.available, a.unit, { bold: false })}</td>${hasQty ? `<td class="num take"><b>${fmtQty(a.take)}</b></td>` : ''}
               <td class="small">Lot ${esc(a.lot_no || '-')} · ${expiryBadge(a.expiry_date)} ${a.status !== '미개봉' ? statusBadge(a.status) : ''}</td></tr>`).join('')
               || `<tr><td colspan="${hasQty ? 5 : 4}" class="muted center">사용 가능한 재고가 없습니다.</td></tr>`}</tbody></table>
             ${hasQty && Number(plan.shortage) > 0 ? `<p class="form-error">사용 가능한 재고가 ${fmtQty(plan.shortage)} ${esc(plan.unit)} 부족합니다.</p>` : ''}`;

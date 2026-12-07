@@ -1,5 +1,5 @@
 // 제품 목록 (제품별 총 재고 / 최소재고)
-import { store, isAutoCat, hashParam, isLowStock, stockText, esc, $, fmtQty, fmtDateTime, options, categoryFilterOptions, matchCategory, catTag, debounce, expiryBadge, statusBadge, locationPath, modal } from '../ui.js';
+import { store, isAutoCat, hashParam, isLowStock, qtyUnit, stockText, esc, $, fmtQty, fmtDateTime, options, categoryFilterOptions, matchCategory, catTag, debounce, expiryBadge, statusBadge, locationPath, modal } from '../ui.js';
 import { icon } from '../icons.js';
 import { registerByBarcode, bulkBarcodeRegister } from '../barcode-register.js';
 import { openOrderRequest } from './orders.js';
@@ -46,7 +46,7 @@ export async function render(root) {
         <td class="hide-card">${catTag(p.category, p.subcategory)}</td>
         <td class="card-title"><span class="show-card">${catTag(p.category, p.subcategory)}</span> <b>${esc(p.name)}</b>${p.hazard ? ` <span class="badge red" title="유해성">${esc(p.hazard)}</span>` : ''}${p.merged_into ? ' <span class="badge gray">합쳐짐</span>' : p.active ? '' : ' <span class="badge gray">미사용</span>'}</td>
         <td data-label="회사">${esc(p.company)}</td><td data-label="Cat#">${isAutoCat(p.cat_no) ? `<span class="muted" title="Cat# 없이 등록 (자동 코드 ${esc(p.cat_no)})">없음</span>` : esc(p.cat_no)}</td><td data-label="규격" class="small">${esc(p.spec)}</td>
-        <td data-label="사용 가능" class="num ${isLow(p) ? 'low' : ''}">${stockText(p)}</td>
+        <td data-label="사용 가능" class="num ${isLow(p) ? 'low' : ''}">${stockText(p, { table: true })}</td>
         <td data-label="최소" class="num muted">${p.min_stock > 0 ? fmtQty(p.min_stock) : '-'}</td>
         <td class="card-actions">${isLow(p) ? '<span class="badge red">부족</span>' : ''}</td>
       </tr>`).join('') : `<tr><td colspan="8" class="muted center">제품이 없습니다.</td></tr>`;
@@ -98,7 +98,7 @@ export async function showProduct(p) {
         <tbody>${mine.length ? mine.map((s, i) => `<tr data-i="${i}">
           <td>${esc(s.lot_no || '-')}${s.parent_lot_id ? ' <span class="muted small">(소분)</span>' : ''}</td><td>${expiryBadge(s.expiry_date)}</td>
           <td>${statusBadge(s.status)}</td><td class="small">${esc(locationPath(s.location_id))}</td>
-          <td class="num"><b>${fmtQty(s.qty)}</b> ${esc(s.unit)}</td><td>${actionSelect()}</td></tr>`).join('')
+          <td class="num">${qtyUnit(s.qty, s.unit)}</td><td>${actionSelect()}</td></tr>`).join('')
           : '<tr><td colspan="6" class="muted center">재고 없음</td></tr>'}</tbody>
       </table></div>
       <h4>최근 기록</h4>

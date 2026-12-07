@@ -1,6 +1,6 @@
 // 주문 요청 / 발주 관리
 import { store, availableOf, stockText, esc, $, $$, fmtQty, fmtDate, fmtDateTime, today, options, categoryNames, STATUSES, locationOptions,
-  modal, confirmBox, confirmLargeQty, confirmNotCounting, toast, debounce, downloadXlsx, refreshAlertBadge } from '../ui.js';
+  modal, confirmBox, confirmLargeQty, confirmNotCounting, toast, debounce, downloadXlsx, refreshAlertBadge, qtyUnit } from '../ui.js';
 import { icon } from '../icons.js';
 import { scanButton, attachScan } from '../scanner.js';
 import { attachProductPicker } from '../picker.js';
@@ -341,7 +341,7 @@ export async function render(root) {
           <td data-label="상태">${orderBadge(o.status)} ${o.urgency === '긴급' ? '<span class="badge red">긴급</span>' : ''}<div class="muted small">#${o.id}</div></td>
           <td data-label="품목" class="card-title"><b>${esc(o.item_name)}</b>${o.product_id ? '' : ' <span class="badge gray">신규</span>'}
             <div class="muted small">${esc(o.company)} · ${esc(o.cat_no)}${orderStock(o)}</div></td>
-          <td data-label="수량" class="num"><b>${fmtQty(o.qty)}</b> ${esc(o.unit)}${Number(o.received_qty) > 0 ? `<div class="muted small">입고 ${fmtQty(o.received_qty)}</div>` : ''}</td>
+          <td data-label="수량" class="num">${qtyUnit(o.qty, o.unit)}${Number(o.received_qty) > 0 ? `<div class="muted small qu-extra">입고 ${fmtQty(o.received_qty)}</div>` : ''}</td>
           <td data-label="요청" class="small">${esc(o.requester || '')}<div class="muted">${fmtDate(o.requested_at)}</div>${o.reason ? `<div class="muted">${esc(o.reason)}</div>` : ''}</td>
           <td data-label="발주" class="small">${o.orderer ? `${esc(o.orderer)} · ${fmtDate(o.ordered_at)}` : '-'}${o.vendor ? `<div class="muted">${esc(o.vendor)}${o.po_no ? ' · ' + esc(o.po_no) : ''}</div>` : ''}${o.expected_date ? `<div class="muted">도착예정 ${esc(fmtDate(o.expected_date))}</div>` : ''}</td>
           <td class="card-actions"><div class="actions">${actionButtons(o)}</div></td>

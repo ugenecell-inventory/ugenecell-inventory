@@ -537,3 +537,9 @@ label.unit-rel select { height: 30px; padding: 0 6px; }
 .merge-group { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
 .merge-group .table td:first-child, .merge-group .table td:nth-child(2) { width: 70px; text-align: center; }
 .merge-item { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
+
+/* 표의 "수량 단위": 단위를 같은 폭의 칸에 두어 숫자 끝을 한 줄로 맞춤 (폭은 ui.js alignUnits 가 표마다 정함) */
+.qu { white-space: nowrap; }
+.qu-u { display: inline-block; min-width: var(--qu-w, 2.2em); text-align: left; }
+.qu-extra { margin-top: 2px; }
+@media (max-width: 640px) { .table.cardify .qu-u { min-width: 0; } }

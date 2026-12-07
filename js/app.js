@@ -1,7 +1,7 @@
 // 앱 시작, 로그인, 라우팅
 import { CONFIG } from './config.js';
 import { createBackend, isDemo } from './backend.js';
-import { store, esc, $, $$, toast, modal, closeModals, refreshBootstrap, refreshAlertBadge, refreshPurposes } from './ui.js';
+import { store, esc, $, $$, toast, modal, closeModals, refreshBootstrap, refreshAlertBadge, refreshPurposes, alignUnits } from './ui.js';
 import { icon } from './icons.js';
 import { toLoginEmail, displayId, idRuleError, authPw, passwordRuleError } from './login-id.js';
 import { APP_VERSION, SCHEMA_VERSION } from './version.js';
@@ -324,4 +324,7 @@ window.addEventListener('hashchange', () => { if (store.me?.active && $('#page')
       <p class="hint">Supabase 설정(config.js)과 schema.sql 실행 여부를 확인하세요.</p></div></div>`;
   }
 })();
+// 표의 "수량 단위" 칸 폭을 표마다 가장 긴 단위에 맞춤 (화면이 다시 그려질 때마다, 한 프레임에 한 번)
+let unitRaf = 0;
+new MutationObserver(() => { cancelAnimationFrame(unitRaf); unitRaf = requestAnimationFrame(() => alignUnits()); }).observe(document.body, { childList: true, subtree: true });
 window.addEventListener('unhandledrejection', (e) => toast(e.reason?.message || String(e.reason), 'error'));

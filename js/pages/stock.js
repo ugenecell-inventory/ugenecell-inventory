@@ -1,6 +1,6 @@
 // 재고 현황: 왼쪽 보관위치 트리 + 재고 목록, 드래그 앤 드롭으로 이동/소분
 import { store, esc, $, $$, fmtQty, expiryBadge, statusBadge, locationTree, descendantIds, locationPath, options,
-  categoryFilterOptions, matchCategory, catTag, STATUSES, debounce, daysUntil, warnDays, modal, toast, refreshAlertBadge, isAutoCat, hashParam } from '../ui.js';
+  categoryFilterOptions, matchCategory, catTag, STATUSES, debounce, daysUntil, warnDays, modal, toast, refreshAlertBadge, isAutoCat, hashParam, qtyUnit } from '../ui.js';
 import { actionSelect, runAction, openFefoIssue, scanAndIssue } from '../actions.js';
 import { icon } from '../icons.js';
 
@@ -92,7 +92,7 @@ export async function render(root) {
         <td data-label="유효기간">${expiryBadge(r.expiry_date)}</td>
         <td data-label="상태">${statusBadge(r.status)}</td>
         <td data-label="위치" class="small">${esc(locationPath(r.location_id))}</td>
-        <td data-label="수량" class="num card-qty"><b>${fmtQty(r.qty)}</b> ${esc(r.unit)}</td>
+        <td data-label="수량" class="num card-qty">${qtyUnit(r.qty, r.unit)}</td>
         <td class="card-actions"><div class="actions"><button class="btn sm" data-act="consume">출고</button>${actionSelect()}<span class="drag-handle" title="끌어서 위치로 이동">${icon('grip', 16)}</span></div></td>
       </tr>`;
     if (state.view === 'lot') { tb.innerHTML = list.map((r) => lotRow(r)).join(''); return; }
@@ -103,7 +103,7 @@ export async function render(root) {
     tb.innerHTML = [...groups.values()].map((g) => {
       const r = g[0];
       const byUnit = new Map(); g.forEach((x) => byUnit.set(x.unit, (byUnit.get(x.unit) || 0) + Number(x.qty)));
-      const qtyText = [...byUnit].map(([u, q]) => `<b>${fmtQty(q)}</b> ${esc(u)}`).join(' + ');
+      const qtyText = [...byUnit].map(([u, q]) => `<div>${qtyUnit(q, u)}</div>`).join('');   // 단위가 여럿이면 한 줄에 하나씩 (숫자 끝이 맞도록)
       const earliest = g.map((x) => x.expiry_date).filter(Boolean).sort()[0];
       const locs = [...new Set(g.map((x) => locationPath(x.location_id)))];
       const open = state.open.has(r.product_id);

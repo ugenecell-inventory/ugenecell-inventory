@@ -30,12 +30,28 @@ export function fmtDate(d) {
 // 재고: 사용 가능(만료·보류·폐기대기 제외) 기준. 총량과 다르면 함께 표시, 주문중 남은 수량은 '입고 예정'
 export const availableOf = (p) => Number(p.available ?? p.total ?? 0);
 export const isLowStock = (p) => p.min_stock > 0 && availableOf(p) <= Number(p.min_stock);
-export function stockText(p, { incoming = true } = {}) {
+// 표 안의 "수량 단위": 단위마다 글자 수가 달라도 숫자 끝이 한 줄로 맞도록, 단위를 같은 폭의 칸에 왼쪽 정렬로 둔다.
+// 칸의 폭(--qu-w)은 alignUnits() 가 표마다 가장 긴 단위에 맞춰 정한다.
+export function qtyUnit(qty, unit, { bold = true, prefix = '' } = {}) {
+  const n = `${prefix}${fmtQty(qty)}`;
+  return `<span class="qu">${bold ? `<b>${n}</b>` : n} <span class="qu-u">${esc(unit ?? '')}</span></span>`;   // 사이의 빈칸은 복사·읽기용으로 실제 글자
+}
+export function alignUnits(root = document) {
+  const range = document.createRange();
+  for (const t of root.querySelectorAll('table')) {
+    let w = 0;
+    for (const u of t.querySelectorAll('.qu-u')) { if (!u.firstChild) continue; range.selectNodeContents(u); w = Math.max(w, range.getBoundingClientRect().width); }
+    if (w > 0) t.style.setProperty('--qu-w', `${Math.ceil(w)}px`);
+  }
+}
+// table: 표의 칸에 넣을 때 (숫자·단위를 정렬하고, "총 재고·입고 예정"은 아랫줄로 내려 숫자 위치가 흔들리지 않게)
+export function stockText(p, { incoming = true, table = false } = {}) {
   const avail = availableOf(p), total = Number(p.total ?? avail);
-  let h = `<b>${fmtQty(avail)}</b> ${esc(p.unit)}`;
-  if (Math.abs(total - avail) > 1e-9) h += ` <span class="muted small" title="만료·보류·폐기대기를 포함한 실제 보관량">(총 ${fmtQty(total)})</span>`;
-  if (incoming && Number(p.incoming) > 0) h += ` <span class="badge blue" title="주문중인 주문의 남은 수량">입고 예정 ${fmtQty(p.incoming)}</span>`;
-  return h;
+  const extra = [];
+  if (Math.abs(total - avail) > 1e-9) extra.push(`<span class="muted small" title="만료·보류·폐기대기를 포함한 실제 보관량">(총 ${fmtQty(total)})</span>`);
+  if (incoming && Number(p.incoming) > 0) extra.push(`<span class="badge blue" title="주문중인 주문의 남은 수량">입고 예정 ${fmtQty(p.incoming)}</span>`);
+  if (table) return `${qtyUnit(avail, p.unit)}${extra.length ? `<div class="qu-extra">${extra.join(' ')}</div>` : ''}`;
+  return [`<b>${fmtQty(avail)}</b> ${esc(p.unit)}`, ...extra].join(' ');
 }
 export function fmtDateTime(d) {
   if (!d) return '';

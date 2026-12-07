@@ -1,6 +1,6 @@
 // 실사: 위치를 골라 재고를 하나씩 확인(맞음 / 실제 수량), 차이는 사유별로 한 번에 반영
 import { store, esc, $, $$, fmtQty, fmtDate, fmtDateTime, daysUntil, locationTree, descendantIds, locationPath, locationOptions,
-  options, STATUSES, modal, toast, confirmBox, catTag, expiryBadge, refreshBootstrap, refreshAlertBadge, debounce } from '../ui.js';
+  options, STATUSES, modal, toast, confirmBox, catTag, expiryBadge, refreshBootstrap, refreshAlertBadge, debounce, qtyUnit } from '../ui.js';
 import { icon } from '../icons.js';
 import { exportStocktakes } from '../exports.js';
 import { scanWithCamera, parseBarcode } from '../scanner.js';
@@ -314,7 +314,7 @@ export async function showStocktake(id) {
       <tbody>${s.items.map((i) => `<tr>
         <td class="card-title"><b>${esc(i.product)}</b><div class="muted small">${esc(i.company)} · ${esc(i.cat_no)}</div></td>
         <td data-label="Lot">${esc(i.lot_no || '-')}</td><td data-label="위치" class="small">${esc(i.location)}</td>
-        <td data-label="장부" class="num">${fmtQty(i.expected)}</td><td data-label="실제" class="num"><b>${fmtQty(i.counted)}</b> ${esc(i.unit || '')}</td>
+        <td data-label="장부" class="num">${fmtQty(i.expected)}</td><td data-label="실제" class="num">${qtyUnit(i.counted, i.unit || '')}</td>
         <td data-label="결과"><span class="badge ${cls[i.result] || 'gray'}">${esc(i.result)}</span></td>
         <td data-label="사유 · 메모" class="small">${esc([i.reason, i.note].filter(Boolean).join(' · '))}</td></tr>`).join('')}</tbody></table></div>`,
   });

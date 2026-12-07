@@ -45,3 +45,15 @@ test('입력 라벨: 제목(글자+안내 문구)이 한 덩어리라 입력칸�
   }
   assert.deepEqual(bad, [], `제목을 <span>…</span> 하나로 감싸세요:\n${bad.join('\n')}`);
 });
+
+test('수량 단위: 표에서는 단위를 따로 감싸 숫자 끝을 맞추고, 총 재고·입고 예정은 아랫줄로', async () => {
+  const { qtyUnit, stockText } = await import('../js/ui.js');
+  assert.equal(qtyUnit(1234.5, 'box'), '<span class="qu"><b>1,234.5</b> <span class="qu-u">box</span></span>');
+  assert.equal(qtyUnit(50, '<tube>', { bold: false, prefix: '→ ' }), '<span class="qu">→ 50 <span class="qu-u">&lt;tube&gt;</span></span>');
+  const p = { unit: 'kit', total: 3, available: 1, incoming: 2 };
+  const cell = stockText(p, { table: true });
+  assert.ok(cell.startsWith('<span class="qu"><b>1</b> <span class="qu-u">kit</span></span><div class="qu-extra">'));
+  assert.match(cell, /\(총 3\).*입고 예정 2/);
+  assert.equal(stockText({ unit: 'kit', total: 3, available: 3 }, { table: true }), '<span class="qu"><b>3</b> <span class="qu-u">kit</span></span>');
+  assert.ok(stockText(p).startsWith('<b>1</b> kit '), '표 밖(문장 속)에서는 예전처럼 한 줄');
+});
