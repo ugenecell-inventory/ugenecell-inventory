@@ -161,6 +161,7 @@ equipment (장비: 한 대 = 한 줄, code = QR 값)  └ equipment_events (이�
 
 - `lots.factor`: "제품 기본 단위 1 = 이 단위 몇 개". 제품 총 재고 = Σ(수량 ÷ factor). 소분과 엑셀의 `box > 10 pkg` 가 이 값을 씁니다.
 - 합쳐진 제품은 `products.merged_into` 로 남긴 제품을 가리킵니다. 제품을 찾는 곳은 `_resolve_product()` 를 거칩니다.
+- **보관위치의 용도(`locations.scope`)**: `stock`(기본, 재고 · 장비 함께) / `equipment`(장비 전용, 관리 > 장비 위치). 화면의 `locationTree()` · `locationOptions()` 는 기본이 `stock` 이라 재고 쪽 화면은 장비 전용 위치를 보지 않고, 장비 화면만 `'all'` 을 씁니다. 재고를 장비 전용 위치에 두는 것은 `_add_stock()` 이 막습니다. 장비 전용 위치의 하위는 모두 장비 전용입니다(`save_location`, `_location_by_path`).
 - **장비는 재고 구조와 섞지 않습니다.** `equipment` 는 `locations` 만 함께 씁니다(`location_id` 는 비울 수 있고, `linked_location_id` 는 "이 장비가 곧 이 보관위치"). 상태(`status`)와 소재(`whereabouts`)는 따로 움직이고, 바꾸는 길은 `equipment_action()` 하나입니다. QR 라벨은 사이트가 만들지 않고, 읽은 값을 `code` 와 맞춰 봅니다(`find_equipment`). 코드가 제품 바코드 · Cat# 와 겹치지 않게 `_equipment_code()` 가 막습니다. 장비 상태 목록은 DB(`_equipment_statuses`)와 화면(`js/equipment.js` 의 `EQ_STATUSES`) 두 곳에 있고 테스트가 같은지 봅니다.
 
 ## 8. 화면을 고칠 때의 규칙
@@ -189,7 +190,7 @@ equipment (장비: 한 대 = 한 줄, code = QR 값)  └ equipment_events (이�
 | `login-id.test.mjs`, `picker.test.mjs`, `barcode.test.mjs`, `lookup.test.mjs`, `migration.test.mjs` | 아이디 · 비밀번호 변환, 검색, 바코드, 예전 자료 변환 |
 | `concurrency.mjs` | 동시성 테스트. 실제 PostgreSQL 이 필요해 평소에는 돌리지 않음(`npm run test:concurrency`) |
 
-`migration.test.mjs` 는 예전(연습 단계) `schema.sql` 을 git 이력에서 꺼내 쓰는데, 회사 저장소에는 그 이력이 없어 **건너뜀(skip)** 으로 표시됩니다. 그래서 Actions 에서는 85개 중 84개 통과 · 1개 건너뜀이 정상입니다.
+`migration.test.mjs` 는 예전(연습 단계) `schema.sql` 을 git 이력에서 꺼내 쓰는데, 회사 저장소에는 그 이력이 없어 **건너뜀(skip)** 으로 표시됩니다. 그래서 Actions 에서는 86개 중 85개 통과 · 1개 건너뜀이 정상입니다.
 
 새 테스트는 `tests/helpers.mjs` 의 `setupDb()` 로 시작합니다. `t.rpc(이름, 인자)`, `t.as('admin' | 'member' | 'pending')`, `t.product(...)`, `t.loc('상위 > 하위')`, `t.total(제품)`, `t.ledgerOk()` 를 씁니다. **기능을 고치면 테스트를 같이 고치거나 추가합니다.**
 
@@ -237,7 +238,7 @@ equipment (장비: 한 대 = 한 줄, code = QR 값)  └ equipment_events (이�
 - **관리자 = 사이트 관리자**: 주문 승인자가 아닙니다. 주문은 누구나 요청 · 발주하고, 관리자는 오류 정정만 합니다.
 - **느슨한 통제**: 만료 재고도 출고를 막지 않고 알리기만 합니다. 내부 재고를 편하게 추적하는 것이 목적이지 엄격한 통제가 목적이 아닙니다.
 - **Cat# 없는 제품 허용, 제품 합치기**: 초기 자료가 정리되지 않은 상태로 들어온다는 현실 때문. "일단 올리고 나중에 정리"가 가능해야 했습니다.
-- **장비는 별도 메뉴 · 별도 표**: 수량 · Lot · 유효기간이 없고 한 대씩 고유해 재고 표에 넣으면 실사 · 부족 알림 · 엑셀에 예외가 생깁니다. 위치는 한꺼번에 정리할 수 없다는 현장 사정 때문에 선택 사항으로 두었습니다. QR 라벨은 외부 라벨기(NIIMBOT)로 만들기로 해 사이트에는 QR 생성 기능이 없습니다. 반입 예정일 초과는 경고함이 아니라 장비 메뉴 배지와 대시보드에 표시합니다(경고함은 제품 · Lot 의 확인 처리 구조라 섞지 않음).
+- **장비는 별도 메뉴 · 별도 표**: 수량 · Lot · 유효기간이 없고 한 대씩 고유해 재고 표에 넣으면 실사 · 부족 알림 · 엑셀에 예외가 생깁니다. 위치는 한꺼번에 정리할 수 없다는 현장 사정 때문에 선택 사항으로 두었고, 기존 위치를 재고용 · 장비용으로 일괄 분류하지 않습니다. 대신 장비만 두는 자리는 관리 > 장비 위치에서 필요할 때 따로 만들고(장비 전용), 시약과 함께 있는 곳은 기존 보관위치를 그대로 씁니다. QR 라벨은 외부 라벨기(NIIMBOT)로 만들기로 해 사이트에는 QR 생성 기능이 없습니다. 반입 예정일 초과는 경고함이 아니라 장비 메뉴 배지와 대시보드에 표시합니다(경고함은 제품 · Lot 의 확인 처리 구조라 섞지 않음).
 - **백업을 비공개 저장소로**: 공개 저장소의 Actions 산출물은 로그인한 누구나 받을 수 있기 때문.
 - **버전 도장과 알림 띠**: DB 갱신을 사람이 직접 해야 하는 구조라, 빠뜨렸을 때 화면이 알려 주도록.
 

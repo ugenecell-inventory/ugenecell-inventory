@@ -33,6 +33,11 @@ create table if not exists public.locations (
 );
 -- 보관위치 종류 (아이콘 표시용). null = 아직 정하지 않음(아래에서 이름으로 한 번 추천), '' = 없음(상위 위치를 따름)
 alter table public.locations add column if not exists kind text;
+-- 용도: 'stock' = 재고 · 장비가 함께 쓰는 보통 보관위치, 'equipment' = 장비 전용 (재고 화면 · 입고 위치 선택에 나오지 않고 재고를 둘 수 없음)
+-- 장비 전용 위치의 하위는 모두 장비 전용이다. 관리 > 장비 위치에서 따로 관리한다.
+alter table public.locations add column if not exists scope text not null default 'stock';
+alter table public.locations drop constraint if exists locations_scope_check;
+alter table public.locations add constraint locations_scope_check check (scope in ('stock','equipment'));
 create or replace function public._location_kinds() returns text[] language sql immutable as $$
   select array['공간','냉장고','냉동고','냉장/냉동고','초저온','서랍장','선반','시약장','캐비닛','박스','스토리지박스'];
 $$;
@@ -420,6 +425,9 @@ language plpgsql security definer set search_path = public as $$
 declare cur numeric; nxt numeric;
 begin
   if p_loc is null then raise exception '보관위치를 지정하세요.'; end if;
+  if p_delta > 0 and exists (select 1 from public.locations where id = p_loc and scope = 'equipment') then
+    raise exception '"%" 은(는) 장비 전용 위치라 재고를 둘 수 없습니다. 다른 보관위치를 고르세요. (용도는 관리 > 장비 위치에서 바꿉니다)', public.location_path(p_loc);
+  end if;
   perform 1 from public.lots where id = p_lot for update;
   if not found then raise exception '재고단위를 찾을 수 없습니다.'; end if;
   insert into public.stock(lot_id, location_id, qty) values (p_lot, p_loc, 0) on conflict do nothing;
@@ -561,7 +569,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 7 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 8 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -574,7 +582,7 @@ begin
     'me', to_jsonb(me),
     'locations', coalesce((select jsonb_agg(jsonb_build_object(
         'id', id, 'parent_id', parent_id, 'name', name, 'note', note,
-        'sort_order', sort_order, 'active', active, 'kind', coalesce(kind, ''), 'path', public.location_path(id),
+        'sort_order', sort_order, 'active', active, 'kind', coalesce(kind, ''), 'scope', scope, 'path', public.location_path(id),
         'last_count', (select max(st.created_at) from public.stocktakes st where public.locations.id = any(st.location_ids)))
         order by sort_order, name) from public.locations), '[]'),
     'settings', coalesce((select jsonb_object_agg(key, value) from public.settings), '{}'),
@@ -1331,7 +1339,9 @@ end $$;
 -- rows: [{category,name,company,cat_no,unit,qty,lot_no,expiry_date,status,location,spec,cas_no,hazard,description,min_stock,note}]
 -- location: "냉동고 -20 > 선반 1 > 박스 A" 형식. 없으면 자동 생성.
 
-create or replace function public._location_by_path(p_path text) returns bigint
+drop function if exists public._location_by_path(text);
+-- p_scope: 없는 위치를 새로 만들 때의 용도 (장비 엑셀은 'equipment'). 장비 전용 위치 아래에 만드는 것은 언제나 장비 전용
+create or replace function public._location_by_path(p_path text, p_scope text default 'stock') returns bigint
 language plpgsql security definer set search_path = public as $$
 declare part text; cur bigint := null; nxt bigint; v_active boolean;
 begin
@@ -1345,8 +1355,11 @@ begin
       raise exception '"%" 은(는) 숨긴 보관위치입니다. 관리 > 보관위치에서 되살리거나 다른 위치를 쓰세요.', part;
     end if;
     if nxt is null then
-      insert into public.locations(parent_id, name, kind) values (cur, part, public._guess_location_kind(part)) returning id into nxt;
-      perform public._audit('보관위치', nxt::text, public.location_path(nxt), '추가', '엑셀 일괄등록으로 자동 생성');
+      insert into public.locations(parent_id, name, kind, scope)
+      values (cur, part, public._guess_location_kind(part),
+              case when p_scope = 'equipment' or exists (select 1 from public.locations where id = cur and scope = 'equipment') then 'equipment' else 'stock' end)
+      returning id into nxt;
+      perform public._audit('보관위치', nxt::text, public.location_path(nxt), '추가', '엑셀 일괄등록으로 자동 생성' || case when p_scope = 'equipment' then ' (장비 전용 위치)' else '' end);
     end if;
     cur := nxt;
   end loop;
@@ -1435,20 +1448,25 @@ create or replace function public.save_location(p jsonb) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare v_id bigint; v_parent bigint := nullif(p->>'parent_id','')::bigint; old public.locations; o jsonb; n jsonb; v_detail text;
   v_kind text := trim(coalesce(p->>'kind',''));
+  v_scope text := nullif(trim(coalesce(p->>'scope','')), ''); v_pscope text;
 begin
   perform public._require_admin();
   if coalesce(trim(p->>'name'),'') = '' then raise exception '위치 이름을 입력하세요.'; end if;
+  if v_scope is not null and v_scope not in ('stock','equipment') then raise exception '위치 용도가 올바르지 않습니다: %', v_scope; end if;
+  select scope into v_pscope from public.locations where id = v_parent;
   if v_kind <> '' and not (v_kind = any(public._location_kinds())) then
     raise exception '보관위치 종류 "%"은(는) 없습니다. (%)', v_kind, array_to_string(public._location_kinds(), ', ');
   end if;
   begin
     if (p->>'id') is null then
       -- 종류를 보내지 않으면 이름으로 추천 (순서 바꾸기·옮기기처럼 종류 없이 저장하는 호출은 기존 종류를 유지)
-      insert into public.locations(parent_id, name, note, sort_order, kind)
+      -- 장비 전용 위치 아래에 만드는 위치는 언제나 장비 전용
+      insert into public.locations(parent_id, name, note, sort_order, kind, scope)
       values (v_parent, trim(p->>'name'), coalesce(p->>'note',''), coalesce((p->>'sort_order')::int, 0),
-              case when p ? 'kind' then v_kind else public._guess_location_kind(p->>'name') end)
+              case when p ? 'kind' then v_kind else public._guess_location_kind(p->>'name') end,
+              case when v_pscope = 'equipment' then 'equipment' else coalesce(v_scope, 'stock') end)
       returning id into v_id;
-      perform public._audit('보관위치', v_id::text, public.location_path(v_id), '추가', '');
+      perform public._audit('보관위치', v_id::text, public.location_path(v_id), '추가', case when v_pscope = 'equipment' or v_scope = 'equipment' then '장비 전용 위치' else '' end);
     else
       v_id := (p->>'id')::bigint;
       select * into old from public.locations where id = v_id for update;
@@ -1470,17 +1488,31 @@ begin
           raise exception '장비가 놓여 있거나 장비와 연동된 위치는 숨길 수 없습니다. 장비 메뉴에서 먼저 옮기거나 연동을 푸세요.';
         end if;
       end if;
+      -- 용도: 보내지 않으면 그대로. 장비 전용 위치 아래로 옮기거나 그 아래에 있는 위치는 장비 전용이어야 함
+      v_scope := coalesce(v_scope, old.scope);
+      if v_pscope = 'equipment' and v_scope = 'stock' then
+        raise exception '장비 전용 위치 "%" 아래에는 재고 위치를 둘 수 없습니다. 먼저 상위 위치를 바꾸거나, 이 위치도 장비 전용으로 바꾸세요.', public.location_path(v_parent);
+      end if;
+      if v_scope = 'equipment' and old.scope = 'stock' then
+        if exists (with recursive d(id) as (select v_id union all select l.id from public.locations l join d on l.parent_id = d.id)
+                   select 1 from public.stock s join d on d.id = s.location_id where s.qty > 0) then
+          raise exception '이 위치나 하위 위치에 재고가 있어 장비 전용으로 바꿀 수 없습니다. 재고를 먼저 다른 위치로 옮기세요.';
+        end if;
+        -- 하위 위치도 함께 장비 전용으로
+        with recursive d(id) as (select v_id union all select l.id from public.locations l join d on l.parent_id = d.id)
+        update public.locations l set scope = 'equipment' from d where l.id = d.id and l.id <> v_id;
+      end if;
       o := jsonb_build_object('name', old.name, 'parent', coalesce(public.location_path(old.parent_id), '(최상위)'), 'note', old.note, 'active', old.active,
-                              'kind', coalesce(nullif(old.kind, ''), '(없음)'));
+                              'kind', coalesce(nullif(old.kind, ''), '(없음)'), 'scope', case old.scope when 'equipment' then '장비 전용' else '재고 · 장비 함께' end);
       update public.locations set parent_id = v_parent, name = trim(p->>'name'),
         note = coalesce(p->>'note',''), sort_order = coalesce((p->>'sort_order')::int, sort_order),
         active = coalesce((p->>'active')::boolean, active),
-        kind = case when p ? 'kind' then v_kind else kind end
+        kind = case when p ? 'kind' then v_kind else kind end, scope = v_scope
       where id = v_id;
       select jsonb_build_object('name', name, 'parent', coalesce(public.location_path(parent_id), '(최상위)'), 'note', note, 'active', active,
-                                'kind', coalesce(nullif(kind, ''), '(없음)'))
+                                'kind', coalesce(nullif(kind, ''), '(없음)'), 'scope', case scope when 'equipment' then '장비 전용' else '재고 · 장비 함께' end)
         into n from public.locations where id = v_id;
-      v_detail := public._diff(o, n, '{"name":"이름","parent":"상위 위치","note":"메모","active":"사용","kind":"종류"}');
+      v_detail := public._diff(o, n, '{"name":"이름","parent":"상위 위치","note":"메모","active":"사용","kind":"종류","scope":"용도"}');
       if v_detail is not null then perform public._audit('보관위치', v_id::text, public.location_path(v_id), '수정', v_detail); end if;
     end if;
   exception when unique_violation then
@@ -2525,7 +2557,7 @@ begin
   for r in select * from jsonb_array_elements(coalesce(p_rows, '[]')) loop
     i := i + 1;
     begin
-      v_loc := public._location_by_path(r->>'location');
+      v_loc := public._location_by_path(r->>'location', 'equipment');   -- 없는 위치는 장비 전용 위치로 만듦
       perform public.save_equipment((r - 'id' - 'location' - 'linked_location_id') || jsonb_build_object('location_id', v_loc, '_source', '엑셀 일괄등록'));
       ok := ok + 1;
     exception when others then

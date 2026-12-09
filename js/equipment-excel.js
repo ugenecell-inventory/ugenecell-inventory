@@ -74,7 +74,7 @@ export function checkEquipmentRows(rows, { existing = [], products = [], locatio
     if (r.status && !EQ_USABLE.includes(r.status)) errs.push(`상태 "${r.status}"은(는) 쓸 수 없습니다 (${EQ_USABLE.join(', ')})`);
     if (String(r.acquired_on).startsWith('INVALID:')) errs.push(`도입일 "${String(r.acquired_on).slice(8)}"을(를) 날짜로 읽을 수 없습니다 (예: 2026-03-15)`);
     if (r.gtin && ![8, 12, 13, 14].includes(String(r.gtin).replace(/\D/g, '').length)) errs.push('GTIN 자릿수가 맞지 않습니다 (모르면 비워 두세요)');
-    if (r.location && !locSet.has(lc(r.location).replace(/\s*>\s*/g, '>'))) warns.push('없는 보관위치 → 새로 만듭니다');
+    if (r.location && !locSet.has(lc(r.location).replace(/\s*>\s*/g, '>'))) warns.push('없는 보관위치 → 장비 전용 위치로 새로 만듭니다');
     if (!r.location && !r.place_note) warns.push('위치 미지정');
     return { r, errs, plan: code ? `코드 ${r.code}` : '코드 자동 (EQ-…)', warn: warns.join(' · ') };
   });
@@ -101,7 +101,7 @@ const textCols = (ws, cols, keys) => { for (const k of keys) ws.getColumn(cols.f
 export async function downloadEquipmentTemplate() {
   const ExcelJS = await loadExcelJS();
   await refreshBootstrap();
-  const locs = locationTree().map((l) => l.path);
+  const locs = locationTree(false, 'all').map((l) => l.path);
   const wb = new ExcelJS.Workbook();
   wb.creator = 'UGENECELL 재고관리';
   const cols = EQ_COLUMNS.map(([label, key, req, width]) => [headerText(label, req), key, width]);
@@ -121,7 +121,7 @@ export async function downloadEquipmentTemplate() {
     ['한 줄 = 한 대', '같은 모델이 3대면 3줄로 적습니다. 수량 칸은 없습니다(대수는 사이트가 모델별 · 위치별로 세어 줍니다).'],
     ['장비명 (필수)', '예: 원심분리기, 피펫 P200. 이 칸만 채워도 등록됩니다.'],
     ['코드', 'QR 라벨에 담을 값입니다. 이미 만든 라벨이 있으면 그 값을, 없으면 비워 두세요 → EQ-0001 부터 자동으로 붙습니다. 숫자만으로 된 8 · 12~14자리(제품 바코드 형식)와 제품의 Cat# 와 같은 값은 쓸 수 없습니다.'],
-    ['보관위치', '"보관위치" 시트의 경로를 그대로 적습니다(예: 실험실 > 선반 1). 없는 위치를 적으면 새로 만들어집니다. 모르면 비워 두세요(위치 미지정으로 등록, 나중에 채움).'],
+    ['보관위치', '"보관위치" 시트의 경로를 그대로 적습니다(예: 실험실 > 선반 1). 없는 위치를 적으면 장비 전용 위치로 새로 만들어집니다. 모르면 비워 두세요(위치 미지정으로 등록, 나중에 채움).'],
     ['세부 위치', '보관위치로 표현하기 어려운 자리를 글로 적습니다. 예: 창가 쪽 실험대 왼편'],
     ['상태', `${EQ_USABLE.join(' / ')} 중 하나. 비우면 정상.`],
     ['도입일', '2026-03-15 형식. 모르면 비워 두세요.'],
@@ -156,7 +156,7 @@ export async function importEquipmentFile(file) {
   if (!rows.length) throw new Error('등록할 줄이 없습니다. (양식의 예시 줄은 건너뜁니다)');
   await refreshBootstrap();
   const [existing, products] = await Promise.all([store.api.rpc('list_equipment'), store.api.rpc('list_products')]);
-  const checked = checkEquipmentRows(rows, { existing, products, locations: locationTree().map((l) => l.path) });
+  const checked = checkEquipmentRows(rows, { existing, products, locations: locationTree(false, 'all').map((l) => l.path) });
   const bad = checked.filter((c) => c.errs.length), good = checked.length - bad.length;
   let done = false;
   await modal({

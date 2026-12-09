@@ -106,7 +106,7 @@ export function openEquipmentForm(e = {}) {
         <label>제조사<input name="maker" value="${esc(e.maker || '')}"></label>
         <label>시리얼 번호<input name="serial_no" value="${esc(e.serial_no || '')}"></label>
         <label>담당자<input name="owner" value="${esc(e.owner || '')}"></label>
-        <label><span>보관위치 <small class="muted">(모르면 비워 둠)</small></span><select name="location_id" ${away ? 'disabled' : ''}>${locationOptions(e.linked_location_id ? '' : e.location_id, { blank: '위치 미지정' })}</select></label>
+        <label><span>보관위치 <small class="muted">(모르면 비워 둠)</small></span><select name="location_id" ${away ? 'disabled' : ''}>${locationOptions(e.linked_location_id ? '' : e.location_id, { blank: '위치 미지정', scope: 'all' })}</select></label>
         <label><span>세부 위치 <small class="muted">(글로 적기)</small></span><input name="place_note" value="${esc(e.place_note || '')}" maxlength="200" placeholder="예: 창가 쪽 실험대 왼편"></label>
         <label><span>보관위치와 연동 <small class="muted">(냉장고처럼 이 장비가 곧 보관위치일 때)</small></span><select name="linked_location_id" ${away ? 'disabled' : ''}>${locationOptions(e.linked_location_id, { blank: '연동 안 함' })}</select></label>
         ${e.id ? '' : `<label>처음 상태<select name="status">${options(EQ_USABLE, '정상')}</select></label>`}
@@ -135,7 +135,7 @@ export function openEquipmentForm(e = {}) {
 const act = (e, action, p) => store.api.rpc('equipment_action', { p_id: e.id, p_action: action, p });
 const head = (e) => `<p><b>${esc(e.name)}</b> <span class="muted">${esc(e.code)}${eqModel(e) ? ` · ${esc(eqModel(e))}` : ''}</span><br><span class="small">현재 위치: ${eqPlace(e, { ico: false })}</span></p>`;
 const placeFields = (e, { linked = false } = {}) => (linked ? '' : `
-  <label><span>보관위치 <small class="muted">(모르면 위치 미지정)</small></span><select name="location_id">${locationOptions(e.location_id, { blank: '위치 미지정' })}</select></label>
+  <label><span>보관위치 <small class="muted">(모르면 위치 미지정)</small></span><select name="location_id">${locationOptions(e.location_id, { blank: '위치 미지정', scope: 'all' })}</select></label>
   <label><span>세부 위치 <small class="muted">(선택)</small></span><input name="place_note" value="${esc(e.place_note || '')}" maxlength="200" placeholder="예: 창가 쪽 실험대 왼편"></label>`);
 const noteField = (label = '메모', ph = '') => `<label><span>${label} <small class="muted">(선택)</small></span><input name="note" maxlength="300" placeholder="${ph}"></label>`;
 const dueField = '<label><span>반입 예정일 <small class="muted">(선택 · 지나면 장비 메뉴에 표시)</small></span><input name="due" type="date"></label>';

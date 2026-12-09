@@ -180,3 +180,54 @@ test('장비 엑셀 일괄등록: 오류 줄만 빼고 등록, 줄 번호와 사
   const ev = await t.rpc('list_equipment_events', { p_equipment: p20.id });
   assert.equal(ev[0].detail, '엑셀 일괄등록');
 });
+
+test('장비 전용 위치: 재고를 둘 수 없고, 하위는 모두 장비 전용, 재고가 있으면 전환 불가, 장비 엑셀이 만드는 위치는 장비 전용', async () => {
+  const t = await setupDb();
+  const scopeOf = async (id) => (await t.rpc('bootstrap')).locations.find((l) => l.id === Number(id)).scope;
+  const room = await t.loc('실험실');
+  const shelf = await t.loc('실험실 > 선반');
+  assert.equal(await scopeOf(shelf), 'stock', '보통 보관위치가 기본');
+  // 장비 전용 위치는 재고 위치 아래에도, 최상위에도 만들 수 있음
+  const bench = Number(await t.rpc('save_location', { p: { name: '실험대 A', parent_id: room, scope: 'equipment' } }));
+  const eqRoom = Number(await t.rpc('save_location', { p: { name: '장비실', scope: 'equipment' } }));
+  assert.equal(await scopeOf(bench), 'equipment');
+  // 그 아래에 만드는 위치는 용도를 보내지 않아도 장비 전용
+  const slot = Number(await t.rpc('save_location', { p: { name: '1번 자리', parent_id: bench } }));
+  assert.equal(await scopeOf(slot), 'equipment');
+  await rejects(t.rpc('save_location', { p: { id: slot, name: '1번 자리', parent_id: bench, scope: 'stock' } }), /장비 전용 위치 "실험실 > 실험대 A" 아래에는 재고 위치를 둘 수 없습니다/);
+  await rejects(t.rpc('save_location', { p: { id: shelf, name: '선반', parent_id: eqRoom } }), /아래에는 재고 위치를 둘 수 없습니다/);
+  await rejects(t.rpc('save_location', { p: { name: 'x', scope: '아무거나' } }), /용도가 올바르지 않습니다/);
+
+  // 재고는 장비 전용 위치에 둘 수 없음: 입고 · 이동 · 엑셀 모두
+  const pid = await t.product({ name: 'Taq', company: 'T', cat_no: 'T1' });
+  await rejects(t.rpc('receive', { p: { product_id: pid, qty: 1, location_id: bench } }), /장비 전용 위치라 재고를 둘 수 없습니다/);
+  const lot = await t.rpc('receive', { p: { product_id: pid, qty: 3, location_id: shelf } });
+  await rejects(t.rpc('move_stock', { p_lot: lot, p_from: shelf, p_to: eqRoom, p_qty: 1 }), /장비 전용 위치라 재고를 둘 수 없습니다/);
+  const imp = await t.rpc('import_rows', { rows: [{ _row: 2, category: '시약', name: 'Taq', company: 'T', cat_no: 'T1', unit: '병', qty: 1, location: '장비실' }], p_skip_errors: true });
+  assert.equal(imp.ok, 0); assert.match(imp.errors[0].message, /장비 전용 위치/);
+  assert.ok(await t.ledgerOk());
+
+  // 재고가 있는 위치(하위 포함)는 장비 전용으로 바꿀 수 없고, 비우면 하위까지 함께 바뀜
+  await rejects(t.rpc('save_location', { p: { id: room, name: '실험실', scope: 'equipment' } }), /재고가 있어 장비 전용으로 바꿀 수 없습니다/);
+  await t.rpc('consume', { p_lot: lot, p_location: shelf, p_qty: 3 });
+  await t.rpc('save_location', { p: { id: room, name: '실험실', scope: 'equipment' } });
+  assert.deepEqual([await scopeOf(room), await scopeOf(shelf)], ['equipment', 'equipment']);
+  // 되돌리기: 상위부터. 순서 바꾸기처럼 용도를 보내지 않는 저장은 용도를 건드리지 않음
+  await t.rpc('save_location', { p: { id: room, name: '실험실', sort_order: 30 } });
+  assert.equal(await scopeOf(room), 'equipment');
+  await t.rpc('save_location', { p: { id: room, name: '실험실', scope: 'stock' } });
+  assert.deepEqual([await scopeOf(room), await scopeOf(shelf)], ['stock', 'equipment'], '하위는 하나씩 되돌림');
+  const audit = await t.rpc('list_audit', { p_entity: '보관위치', p_entity_id: String(room) });
+  assert.ok(audit.some((a) => /용도: 재고 · 장비 함께 → 장비 전용/.test(a.detail)));
+
+  // 장비는 두 종류의 위치 어디에나 둘 수 있음. 장비 엑셀이 새로 만드는 위치는 장비 전용
+  const e1 = await t.rpc('save_equipment', { p: { name: '원심분리기', location_id: bench } });
+  await t.rpc('equipment_action', { p_id: e1, p_action: 'move', p: { location_id: room } });
+  const res = await t.rpc('import_equipment', { p_rows: [{ _row: 2, name: 'PCR', location: '분석실 > 벤치 2' }, { _row: 3, name: '저울', location: '실험실 > 새 자리' }] });
+  assert.equal(res.ok, 2);
+  const locs = (await t.rpc('bootstrap')).locations;
+  assert.deepEqual(['분석실', '분석실 > 벤치 2', '실험실 > 새 자리'].map((p) => locs.find((l) => l.path === p).scope), ['equipment', 'equipment', 'equipment']);
+  // 시약 엑셀이 만드는 위치는 지금처럼 보통 보관위치
+  await t.rpc('import_rows', { rows: [{ _row: 2, category: '시약', name: 'Taq', company: 'T', cat_no: 'T1', unit: '병', qty: 1, location: '냉장고 9' }] });
+  assert.equal((await t.rpc('bootstrap')).locations.find((l) => l.path === '냉장고 9').scope, 'stock');
+});

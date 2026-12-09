@@ -1,5 +1,5 @@
 // 장비 현황: 왼쪽 보관위치 나무 + 장비 목록(목록 · 모델별 · 위치별), QR 스캔으로 찾기, 끌어다 놓아 이동, 등록(관리자)
-import { store, esc, $, $$, debounce, options, locationTree, locationKind, locationIcon, locationPath, descendantIds, hashParam, toast } from '../ui.js';
+import { store, esc, $, $$, debounce, options, isEquipmentLocation, locationTree, locationKind, locationIcon, locationPath, descendantIds, hashParam, toast } from '../ui.js';
 import { icon } from '../icons.js';
 import { EQ_SCHEMA, EQ_STATUSES, EQ_WHERE, EQ_ACTIONS, equipmentReady, eqStatusBadge, eqWhereBadge, eqPlace, eqModel, filterEquipment, groupEquipment, equipmentCounts,
   equipmentByLocation, moveBlocked, showEquipment, openEquipmentForm, openByCode, scanEquipment, refreshEquipmentBadge } from '../equipment.js';
@@ -59,7 +59,7 @@ export async function render(root) {
   const drawTree = () => {
     const pool = filterEquipment(rows, filter(false));
     const at = equipmentByLocation(pool, { disposed: true });   // pool 이 이미 폐기 포함 여부를 걸렀음
-    const tree = locationTree();
+    const tree = locationTree(false, 'all');   // 보통 보관위치 + 장비 전용 위치
     const total = (id) => [...descendantIds(id)].reduce((s, x) => s + (at.get(x) || 0), 0);
     const hasKids = new Set(tree.map((l) => l.parent_id).filter(Boolean));
     const terms = state.locQ.toLowerCase().split(' ').filter(Boolean);
@@ -89,8 +89,9 @@ export async function render(root) {
       <div class="loc-node ${state.loc === '' ? 'sel' : ''}" data-loc=""><span>전체</span><span class="loc-all">${hits ? `<span class="muted small">검색 ${hits.size}곳</span>` : hasKids.size ? `<button type="button" class="tw-all" data-twall="${allOpen ? 'close' : 'open'}">${allOpen ? '모두 접기' : '모두 펼치기'}</button>` : ''}<span class="cnt">${pool.length}</span></span></div>
       <div class="loc-node ${state.loc === 'none' ? 'sel' : ''}" data-loc="none" title="보관위치를 정하지 않은 장비. 장비 행을 여기로 끌어다 놓으면 위치 미지정으로 바꿉니다."><span class="ln"><span class="tw"></span><span class="loc-ico" style="width:15px"></span>위치 미지정</span><span class="cnt">${noLoc || ''}</span></div>
       ${visible.map((l) => `<div class="loc-node ${state.loc === l.id ? 'sel' : ''} ${hits && !hits.has(l.id) ? 'dim' : ''}" data-loc="${l.id}" style="padding-left:${4 + l.depth * 16}px" title="${esc(l.path)}${locationKind(l.id).kind ? ` · ${esc(locationKind(l.id).kind)}` : ''}${l.note ? '\n' + esc(l.note) : ''}">
-          <span class="ln">${tw(l)}${locationIcon(l.id, { slot: true })}${esc(l.name)}</span><span class="cnt">${total(l.id) || ''}</span></div>`).join('')}
-      ${tree.length ? (hits && !hits.size ? '<p class="muted small">일치하는 위치가 없습니다.</p>' : '') : '<p class="muted small">보관위치가 없습니다. 위치 없이도 장비를 등록할 수 있습니다.</p>'}`;
+          <span class="ln">${tw(l)}${locationIcon(l.id, { slot: true })}${esc(l.name)}${isEquipmentLocation(l) ? `<span class="eq-only" title="장비 전용 위치 (재고 화면에는 나오지 않음)">${icon('equip', 11)}</span>` : ''}</span><span class="cnt">${total(l.id) || ''}</span></div>`).join('')}
+      ${tree.length ? (hits && !hits.size ? '<p class="muted small">일치하는 위치가 없습니다.</p>' : '') : '<p class="muted small">보관위치가 없습니다. 위치 없이도 장비를 등록할 수 있습니다.</p>'}
+      ${admin ? '<p class="small loc-foot"><a href="#/admin?tab=eqloc">장비 위치 관리</a></p>' : ''}`;
   };
 
   const row = (e, child = false) => `

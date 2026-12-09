@@ -81,9 +81,11 @@ insert into public.locations(name, sort_order) values ('냉동고 -20℃', 1), (
 insert into public.locations(parent_id, name, sort_order) select id, '1칸', 1 from public.locations where name = '냉동고 -20℃';
 insert into public.locations(parent_id, name, sort_order) select id, '2칸', 2 from public.locations where name = '냉동고 -20℃';
 insert into public.locations(parent_id, name, sort_order) select id, '박스 A', 1 from public.locations where name = '냉장고 4℃';
+insert into public.locations(name, sort_order, kind, scope) values ('장비실', 6, '공간', 'equipment');
+insert into public.locations(parent_id, name, sort_order, kind, scope) select id, '벤치 1', 1, '', 'equipment' from public.locations where name = '장비실';
 insert into public.equipment(code, name, model, maker, serial_no, location_id, place_note, linked_location_id, owner, status, whereabouts, out_to, out_due) values
   ('EQ-0001', '초저온 냉동고', 'TSX400', 'Thermo Fisher', 'TS-10021', (select id from public.locations where name = '초저온 -80℃'), '', (select id from public.locations where name = '초저온 -80℃'), '관리자', '정상', '제자리', '', null),
-  ('EQ-0002', '원심분리기', '5424R', 'Eppendorf', '5404XX1001', (select id from public.locations where name = '상온 선반'), '선반 옆 실험대', null, '연구원1', '정상', '제자리', '', null),
+  ('EQ-0002', '원심분리기', '5424R', 'Eppendorf', '5404XX1001', (select id from public.locations where name = '벤치 1'), '', null, '연구원1', '정상', '제자리', '', null),
   ('EQ-0003', '피펫 P200', 'P200', 'Gilson', 'GL-200-01', (select id from public.locations where name = '상온 선반'), '', null, '연구원1', '정상', '제자리', '', null),
   ('EQ-0004', '피펫 P200', 'P200', 'Gilson', 'GL-200-02', null, '', null, '', '점검 필요', '제자리', '', null),
   ('EQ-0005', '피펫 P200', 'P200', 'Gilson', 'GL-200-03', (select id from public.locations where name = '상온 선반'), '', null, '', '정상', '반출 중', '2층 분석실 김OO', current_date - 3),

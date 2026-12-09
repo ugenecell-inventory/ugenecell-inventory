@@ -216,7 +216,7 @@ export async function exportBackup() {
     ...stocktakeSheets(stList, stItems, ' (모든 기간)'),
     ...eqSheets,
     { name: '경고', title: '경고 목록 (현재)', rows: alertRows(alerts), freezeCols: 2, center: ['구분', '단위', '남은 일수', '확인'], note: '회색 = 확인 완료' },
-    { name: '보관위치', title: '보관위치', rows: locationTree(true).map((l) => ({ 보관위치: l.path, 메모: l.note, 상태: l.active ? '' : '숨김',
+    { name: '보관위치', title: '보관위치', rows: locationTree(true, 'all').map((l) => ({ 보관위치: l.path, 용도: l.scope === 'equipment' ? '장비 전용' : '', 메모: l.note, 상태: l.active ? '' : '숨김',
       '최근 실사': l.last_count ? fmtDate(l.last_count) : '', _tone: l.active ? null : 'gray' })) },
     { name: '분류', title: '분류 (대분류 · 세부분류)', rows: categoryRows(), center: ['순서', '상태', '제품 수'] },
     ...(users ? [{ name: '사용자', title: '사용자 목록', rows: userRows(users), center: ['권한', '상태'], note: '비밀번호 정보는 포함하지 않음' }] : []),
