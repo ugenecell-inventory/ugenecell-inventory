@@ -86,7 +86,7 @@ test('제품 / 기록 / 주문 / 경고 / 전체 자료 내보내기', async () 
   assert.ok(sumRows.some(([k, v]) => k === '용도' && /복원/.test(v)), '엑셀은 DB 복원용이 아님을 명시');
   assert.ok(sumRows.some(([k, v]) => k === '기록 기간' && /입출고 \d+건/.test(v)));
   assert.deepEqual(bk.worksheets.map((w) => w.name),
-    ['요약', '제품', '재고', '기록', '주문', '변경 이력', '실사 기록', '실사 상세', '장비', '장비 모델별', '장비 이력', '경고', '보관위치', '분류', '사용자']);
+    ['요약', '제품', '재고', '기록', '주문', '변경 이력', '실사 기록', '실사 상세', '장비', '장비 모델별', '장비 실사', '장비 이력', '경고', '보관위치', '분류', '사용자']);
   const rowsOf = (ws) => { const h = ws.getRow(3).values; return ws.getRows(4, ws.rowCount - 3).map((r) => Object.fromEntries(h.map((k, i) => [k, r.getCell(i).value]).filter(([k]) => k))); };
   const det = rowsOf(bk.getWorksheet('실사 상세'));
   const broken = det.find((r) => r.Lot === 'SOON');
@@ -401,7 +401,7 @@ test('장비 엑셀: 양식(장비명만 필수, 드롭다운, 맑은 고딕) ·
   await x.exportEquipment();
   const lw = await open('장비목록_');
   assert.deepEqual(fonts(lw), ['맑은 고딕']);
-  assert.deepEqual(lw.worksheets.map((w) => w.name), ['장비', '장비 모델별', '장비 이력']);
+  assert.deepEqual(lw.worksheets.map((w) => w.name), ['장비', '장비 모델별', '장비 실사', '장비 이력']);
   const rowsOf = (w) => { const h = w.getRow(3).values; return w.getRows(4, w.rowCount - 3).map((r) => Object.fromEntries(h.map((k, i) => [k, r.getCell(i).value]).filter(([k]) => k))); };
   const list = rowsOf(lw.getWorksheet('장비'));
   assert.equal(list.length, 3);
@@ -416,7 +416,7 @@ test('장비 엑셀: 양식(장비명만 필수, 드롭다운, 맑은 고딕) ·
 
   // 목록 화면의 판단: 검색 · 필터 · 묶음 · 대수
   const all = await t.rpc('list_equipment');
-  assert.deepEqual(eq.equipmentCounts(all), { total: 2, out: 1, repair: 0, overdue: 1, noLoc: 1, broken: 0 });
+  assert.deepEqual(eq.equipmentCounts(all), { total: 2, out: 1, repair: 0, overdue: 1, check: 0, noLoc: 1, broken: 0 });
   assert.equal(eq.filterEquipment(all, {}).length, 2, '폐기는 기본으로 숨김');
   assert.equal(eq.filterEquipment(all, { disposed: true }).length, 3);
   assert.equal(eq.filterEquipment(all, { status: '폐기' }).length, 1);
@@ -439,4 +439,62 @@ test('장비 엑셀: 양식(장비명만 필수, 드롭다운, 맑은 고딕) ·
   assert.deepEqual(acts('EQ-0002', false), ['move', 'out', 'repair_out', 'status']);
   assert.deepEqual(acts('EQ-0002', true), ['move', 'out', 'repair_out', 'status', 'edit', 'dispose']);
   assert.deepEqual(acts('VX-1', true), ['restore', 'edit']); assert.deepEqual(acts('VX-1', false), []);
+});
+
+test('장비 실사 화면의 판단: 대상 장비, 찍은 코드 분류, 보낼 내용, 못 찾은 장비 표시와 필터', async () => {
+  const c = await import('../js/equipment-count.js');
+  const eq = await import('../js/equipment.js');
+  await refreshBootstrap();
+  const room = await t.loc('장비실'); const bench = await t.loc('장비실 > 벤치');
+  await refreshBootstrap();
+  const mk = (p) => t.rpc('save_equipment', { p }).then(Number);
+  const a = await mk({ name: '실사 A', code: 'CT-A', location_id: bench });
+  const b = await mk({ name: '실사 B', code: 'CT-B', location_id: room });
+  const out = await mk({ name: '실사 반출', code: 'CT-OUT', location_id: room });
+  const far = await mk({ name: '실사 다른 곳', code: 'CT-FAR', location_id: shelf });
+  const none = await mk({ name: '실사 미지정', code: 'CT-NONE' });
+  const gone = await mk({ name: '실사 폐기', code: 'CT-GONE', location_id: room });
+  await t.rpc('equipment_action', { p_id: out, p_action: 'out', p: { to: '2층' } });
+  await t.rpc('equipment_action', { p_id: gone, p_action: 'dispose', p: {} });
+  let list = await t.rpc('list_equipment');
+
+  // 대상: 고른 위치와 하위 위치의 장비 (폐기 제외). 'none' 은 위치 미지정 장비
+  const expected = c.countTargets(list, room);
+  assert.deepEqual(expected.map((e) => e.code).sort(), ['CT-A', 'CT-B', 'CT-OUT']);
+  assert.ok(c.countTargets(list, 'none').some((e) => e.code === 'CT-NONE'));
+  assert.ok(!c.countTargets(list, 'none').some((e) => e.location_id));
+  const ids = new Set(expected.map((e) => e.id));
+  // 찍은 코드: 대소문자 · 앞뒤 빈칸 무시
+  assert.equal(c.classifyScan(' ct-a ', list, ids).kind, 'expected');
+  assert.equal(c.classifyScan('CT-FAR', list, ids).kind, 'extra');
+  assert.equal(c.classifyScan('CT-GONE', list, ids).kind, 'disposed');
+  assert.equal(c.classifyScan('NOPE-1', list, ids).kind, 'unknown');
+  assert.equal(c.classifyScan('', list, ids).kind, 'unknown');
+
+  // 보낼 내용: 표시한 것만 items, 표시하지 않은 것은 따로 돌려줌. 못 찾음의 메모만 보냄. 미등록 라벨은 메모로
+  const d = { target: room, token: 'tk', note: ' 분기 ', unknown: ['X-9'], marks: { [a]: { r: 'found', note: '무시' }, [b]: { r: 'missing', note: ' 없음 ' } }, extras: { [far]: { move: true } } };
+  const { payload, unmarked } = c.countPayload(d, expected);
+  assert.deepEqual(unmarked.map((e) => e.code), ['CT-OUT']);
+  assert.deepEqual(payload.items.map((i) => [i.equipment_id, i.result, i.note]).sort(), [[a, 'found', ''], [b, 'missing', '없음']].sort());
+  assert.deepEqual(payload.extras, [{ equipment_id: far, move: true }]);
+  assert.equal(payload.note, '분기 · 등록되지 않은 라벨: X-9'); assert.equal(payload.location_id, room); assert.equal(payload.token, 'tk');
+  assert.equal(c.countPayload({ ...d, target: 'none' }, []).payload.location_id, null);
+  assert.deepEqual(c.countSummary(d, expected), { found: 1, missing: 1, away: 0, left: 1, extra: 1, total: 3 });
+
+  // 실제로 보내면: 못 찾은 장비에 표시가 붙고, 목록에서 걸러 볼 수 있고, "소재 확인됨" 동작이 생김
+  d.marks[out] = { r: 'away' };
+  await t.rpc('submit_equipment_count', { p: c.countPayload(d, expected).payload });
+  list = await t.rpc('list_equipment');
+  assert.deepEqual(eq.filterEquipment(list, { where: 'check' }).map((e) => e.code), ['CT-B']);
+  assert.equal(eq.equipmentCounts(list).check, 1);
+  assert.match(eq.eqCheckBadge(list.find((e) => e.code === 'CT-B')), /소재 확인 필요/); assert.match(eq.eqCheckBadge(list.find((e) => e.code === 'CT-B')), /없음/);
+  assert.equal(eq.eqCheckBadge(list.find((e) => e.code === 'CT-A')), '');
+  assert.equal(eq.availableActions(list.find((e) => e.code === 'CT-B'), false)[0][0], 'found');
+  assert.equal(list.find((e) => e.code === 'CT-FAR').location_path, '장비실', '다른 위치에서 발견한 장비는 이 위치로 옮겨짐');
+  // 장비 목록 엑셀에 실사 기록 시트와 소재 확인 열
+  const x = await import('../js/equipment-excel.js');
+  assert.equal(x.equipmentRows(list).find((r) => r.코드 === 'CT-B')['소재 확인'], '필요 (없음)');
+  const sheets = x.equipmentSheets(list, [], await t.rpc('list_equipment_counts'));
+  const cs = sheets.find((sh) => sh.name === '장비 실사');
+  assert.deepEqual([cs.rows[0].위치, cs.rows[0].확인, cs.rows[0]['못 찾음'], cs.rows[0]['자리 비움'], cs.rows[0]['다른 위치에서']], ['장비실', 1, 1, 1, 1]);
 });

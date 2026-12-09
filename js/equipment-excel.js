@@ -74,7 +74,7 @@ export function checkEquipmentRows(rows, { existing = [], products = [], locatio
     if (r.status && !EQ_USABLE.includes(r.status)) errs.push(`상태 "${r.status}"은(는) 쓸 수 없습니다 (${EQ_USABLE.join(', ')})`);
     if (String(r.acquired_on).startsWith('INVALID:')) errs.push(`도입일 "${String(r.acquired_on).slice(8)}"을(를) 날짜로 읽을 수 없습니다 (예: 2026-03-15)`);
     if (r.gtin && ![8, 12, 13, 14].includes(String(r.gtin).replace(/\D/g, '').length)) errs.push('GTIN 자릿수가 맞지 않습니다 (모르면 비워 두세요)');
-    if (r.location && !locSet.has(lc(r.location).replace(/\s*>\s*/g, '>'))) warns.push('없는 보관위치 → 장비 전용 위치로 새로 만듭니다');
+    if (r.location && !locSet.has(lc(r.location).replace(/\s*>\s*/g, '>'))) warns.push('없는 보관위치 → 새로 만듭니다');
     if (!r.location && !r.place_note) warns.push('위치 미지정');
     return { r, errs, plan: code ? `코드 ${r.code}` : '코드 자동 (EQ-…)', warn: warns.join(' · ') };
   });
@@ -101,7 +101,7 @@ const textCols = (ws, cols, keys) => { for (const k of keys) ws.getColumn(cols.f
 export async function downloadEquipmentTemplate() {
   const ExcelJS = await loadExcelJS();
   await refreshBootstrap();
-  const locs = locationTree(false, 'all').map((l) => l.path);
+  const locs = locationTree().map((l) => l.path);
   const wb = new ExcelJS.Workbook();
   wb.creator = 'UGENECELL 재고관리';
   const cols = EQ_COLUMNS.map(([label, key, req, width]) => [headerText(label, req), key, width]);
@@ -121,7 +121,7 @@ export async function downloadEquipmentTemplate() {
     ['한 줄 = 한 대', '같은 모델이 3대면 3줄로 적습니다. 수량 칸은 없습니다(대수는 사이트가 모델별 · 위치별로 세어 줍니다).'],
     ['장비명 (필수)', '예: 원심분리기, 피펫 P200. 이 칸만 채워도 등록됩니다.'],
     ['코드', 'QR 라벨에 담을 값입니다. 이미 만든 라벨이 있으면 그 값을, 없으면 비워 두세요 → EQ-0001 부터 자동으로 붙습니다. 숫자만으로 된 8 · 12~14자리(제품 바코드 형식)와 제품의 Cat# 와 같은 값은 쓸 수 없습니다.'],
-    ['보관위치', '"보관위치" 시트의 경로를 그대로 적습니다(예: 실험실 > 선반 1). 없는 위치를 적으면 장비 전용 위치로 새로 만들어집니다. 모르면 비워 두세요(위치 미지정으로 등록, 나중에 채움).'],
+    ['보관위치', '"보관위치" 시트의 경로를 그대로 적습니다(예: 실험실 > 선반 1). 없는 위치를 적으면 새로 만들어집니다. 모르면 비워 두세요(위치 미지정으로 등록, 나중에 채움).'],
     ['세부 위치', '보관위치로 표현하기 어려운 자리를 글로 적습니다. 예: 창가 쪽 실험대 왼편'],
     ['상태', `${EQ_USABLE.join(' / ')} 중 하나. 비우면 정상.`],
     ['도입일', '2026-03-15 형식. 모르면 비워 두세요.'],
@@ -156,7 +156,7 @@ export async function importEquipmentFile(file) {
   if (!rows.length) throw new Error('등록할 줄이 없습니다. (양식의 예시 줄은 건너뜁니다)');
   await refreshBootstrap();
   const [existing, products] = await Promise.all([store.api.rpc('list_equipment'), store.api.rpc('list_products')]);
-  const checked = checkEquipmentRows(rows, { existing, products, locations: locationTree(false, 'all').map((l) => l.path) });
+  const checked = checkEquipmentRows(rows, { existing, products, locations: locationTree().map((l) => l.path) });
   const bad = checked.filter((c) => c.errs.length), good = checked.length - bad.length;
   let done = false;
   await modal({
@@ -196,29 +196,32 @@ export async function importEquipmentFile(file) {
 export function equipmentRows(list) {
   return list.map((e) => ({
     코드: e.code, 장비명: e.name, 모델: e.model, 제조사: e.maker, 시리얼: e.serial_no, 보관위치: e.location_path, '세부 위치': e.place_note,
-    '보관위치 연동': e.linked_location_id ? '연동' : '', 담당자: e.owner, 상태: e.status, 소재: e.whereabouts, '반출처 · 수리처': e.out_to, '반입 예정일': e.out_due ? fmtDate(e.out_due) : '',
+    '보관위치 연동': e.linked_location_id ? '연동' : '', 담당자: e.owner, 상태: e.status, 소재: e.whereabouts, '소재 확인': e.check_needed ? `필요${e.check_note ? ` (${e.check_note})` : ''}` : '', '반출처 · 수리처': e.out_to, '반입 예정일': e.out_due ? fmtDate(e.out_due) : '',
     도입일: e.acquired_on ? fmtDate(e.acquired_on) : '', GTIN: e.gtin, 메모: e.note,
-    _tone: e.status === '폐기' ? 'gray' : e.overdue || e.status === '고장' ? 'red' : e.whereabouts !== '제자리' || e.status === '점검 필요' ? 'orange' : null,
+    _tone: e.status === '폐기' ? 'gray' : e.overdue || e.check_needed || e.status === '고장' ? 'red' : e.whereabouts !== '제자리' || e.status === '점검 필요' ? 'orange' : null,
   }));
 }
 export function equipmentEventRows(events) {
   return events.map((v) => ({ 일시: fmtDateTime(v.created_at), 코드: v.code, 장비명: v.name, 구분: v.type, 이전: v.from_path, 이후: v.to_path, 내용: v.detail, 사용자: v.user_name || '' }));
 }
-export function equipmentSheets(list, events) {
+export function equipmentSheets(list, events, counts = null) {
   const live = list.filter((e) => e.status !== '폐기');
   const c = equipmentCounts(list);
   return [
-    { name: '장비', title: '장비 목록', rows: equipmentRows(list), freezeCols: 2, center: ['상태', '소재', '보관위치 연동'], note: '빨강 = 고장 · 반입 예정일 지남, 주황 = 반출 · 수리 중 · 점검 필요, 회색 = 폐기' },
+    { name: '장비', title: '장비 목록', rows: equipmentRows(list), freezeCols: 2, center: ['상태', '소재', '보관위치 연동'], note: '빨강 = 고장 · 반입 예정일 지남 · 소재 확인 필요, 주황 = 반출 · 수리 중 · 점검 필요, 회색 = 폐기' },
     { name: '장비 모델별', title: `장비 모델별 대수 (폐기 제외 ${c.total}대)`, center: ['대수', '정상', '점검 필요', '고장', '자리 비움'],
       rows: groupEquipment(live, 'model').map((g) => ({ 장비명: g.label, '모델 · 제조사': g.sub, 대수: g.items.length, 정상: g.items.filter((e) => e.status === '정상').length || '',
         '점검 필요': g.items.filter((e) => e.status === '점검 필요').length || '', 고장: g.items.filter((e) => e.status === '고장').length || '',
         '자리 비움': g.items.filter((e) => e.whereabouts !== '제자리').length || '', 위치: [...new Set(g.items.map((e) => e.location_path || '위치 미지정'))].join(', ') })) },
+    ...(counts ? [{ name: '장비 실사', title: '장비 실사 기록', center: ['확인', '못 찾음', '자리 비움', '다른 위치에서', '사용자'],
+      rows: counts.map((c) => ({ 일시: fmtDateTime(c.created_at), 위치: c.location, 확인: c.found, '못 찾음': c.missing || '', '자리 비움': c.away || '', '다른 위치에서': c.extra || '', 사용자: c.user_name || '', 메모: c.note, _tone: c.missing ? 'orange' : null })) }] : []),
     { name: '장비 이력', title: '장비 이력 (이동 · 반출 · 반입 · 수리 · 상태 변경 · 폐기)', rows: equipmentEventRows(events), freezeCols: 3, center: ['구분', '사용자'] },
   ];
 }
 export async function exportEquipment() {
-  const [list, events] = await Promise.all([store.api.rpc('list_equipment'), store.api.rpc('list_equipment_events', { p_limit: 1000000 })]);
-  await exportXlsx(`장비목록_${today()}.xlsx`, equipmentSheets(list, events));
+  const [list, events, counts] = await Promise.all([store.api.rpc('list_equipment'), store.api.rpc('list_equipment_events', { p_limit: 1000000 }),
+    store.api.rpc('list_equipment_counts', { p_limit: 100000 }).catch(() => null)]);   // 장비 실사는 이전 DB 에 없음
+  await exportXlsx(`장비목록_${today()}.xlsx`, equipmentSheets(list, events, counts));
 }
 // 라벨기 앱에 넣을 값 목록: 첫 열이 QR 에 담을 값. 제목 줄 하나에 자료만 있는 단순한 표 (라벨 앱의 엑셀 가져오기에 맞춤)
 export async function exportLabelCodes() {

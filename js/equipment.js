@@ -11,7 +11,9 @@ export const EQ_USABLE = EQ_STATUSES.filter((s) => s !== '폐기');   // 사람�
 export const EQ_WHERE = ['제자리', '반출 중', '수리 의뢰 중'];
 const STATUS_CLS = { 정상: 'green', '점검 필요': 'orange', 고장: 'red', 폐기: 'gray' };
 const WHERE_CLS = { '반출 중': 'blue', '수리 의뢰 중': 'purple' };
-export const EVENT_CLS = { 등록: 'green', 이동: 'gray', 반출: 'blue', 반입: 'blue', '수리 의뢰': 'purple', '수리 완료': 'purple', '상태 변경': 'orange', 폐기: 'red' };
+export const EVENT_CLS = { 등록: 'green', 이동: 'gray', 반출: 'blue', 반입: 'blue', '수리 의뢰': 'purple', '수리 완료': 'purple', '상태 변경': 'orange', 폐기: 'red', '소재 확인 필요': 'red', '소재 확인': 'green' };
+// 장비 실사에서 못 찾아 "소재 확인 필요" 표시가 붙은 장비
+export const eqCheckBadge = (e) => (e.check_needed ? `<span class="badge red" title="장비 실사에서 찾지 못했습니다${e.check_note ? ` · ${esc(e.check_note)}` : ''}">소재 확인 필요</span>` : '');
 
 export const equipmentReady = () => (store.schemaVersion ?? 0) >= EQ_SCHEMA;
 const isAdmin = () => store.me?.role === 'admin';
@@ -37,7 +39,7 @@ export function filterEquipment(list, f = {}) {
   const terms = String(f.q || '').toLowerCase().split(' ').filter(Boolean);
   return list.filter((e) =>
     (f.status ? e.status === f.status : f.disposed || e.status !== '폐기') &&
-    (!f.where || (f.where === 'overdue' ? e.overdue : e.whereabouts === f.where)) &&
+    (!f.where || (f.where === 'overdue' ? e.overdue : f.where === 'check' ? e.check_needed : e.whereabouts === f.where)) &&
     (!f.loc || (f.loc === 'none' ? !e.location_id : f.loc.has(e.location_id))) &&
     terms.every((t) => [e.code, e.name, e.model, e.maker, e.serial_no, e.owner, e.location_path, e.place_note, e.out_to, e.note, e.gtin].some((v) => String(v || '').toLowerCase().includes(t))));
 }
@@ -54,7 +56,7 @@ export function groupEquipment(list, by) {
 export function equipmentCounts(list) {
   const live = list.filter((e) => e.status !== '폐기');
   return { total: live.length, out: live.filter((e) => e.whereabouts === '반출 중').length, repair: live.filter((e) => e.whereabouts === '수리 의뢰 중').length,
-    overdue: live.filter((e) => e.overdue).length, noLoc: live.filter((e) => !e.location_id).length, broken: live.filter((e) => e.status !== '정상').length };
+    overdue: live.filter((e) => e.overdue).length, check: live.filter((e) => e.check_needed).length, noLoc: live.filter((e) => !e.location_id).length, broken: live.filter((e) => e.status !== '정상').length };
 }
 // 보관위치별 장비 대수 (폐기 제외). 재고 현황의 위치 나무에서 씀
 export function equipmentByLocation(list, { disposed = false } = {}) {
@@ -106,7 +108,7 @@ export function openEquipmentForm(e = {}) {
         <label>제조사<input name="maker" value="${esc(e.maker || '')}"></label>
         <label>시리얼 번호<input name="serial_no" value="${esc(e.serial_no || '')}"></label>
         <label>담당자<input name="owner" value="${esc(e.owner || '')}"></label>
-        <label><span>보관위치 <small class="muted">(모르면 비워 둠)</small></span><select name="location_id" ${away ? 'disabled' : ''}>${locationOptions(e.linked_location_id ? '' : e.location_id, { blank: '위치 미지정', scope: 'all' })}</select></label>
+        <label><span>보관위치 <small class="muted">(모르면 비워 둠)</small></span><select name="location_id" ${away ? 'disabled' : ''}>${locationOptions(e.linked_location_id ? '' : e.location_id, { blank: '위치 미지정' })}</select></label>
         <label><span>세부 위치 <small class="muted">(글로 적기)</small></span><input name="place_note" value="${esc(e.place_note || '')}" maxlength="200" placeholder="예: 창가 쪽 실험대 왼편"></label>
         <label><span>보관위치와 연동 <small class="muted">(냉장고처럼 이 장비가 곧 보관위치일 때)</small></span><select name="linked_location_id" ${away ? 'disabled' : ''}>${locationOptions(e.linked_location_id, { blank: '연동 안 함' })}</select></label>
         ${e.id ? '' : `<label>처음 상태<select name="status">${options(EQ_USABLE, '정상')}</select></label>`}
@@ -135,7 +137,7 @@ export function openEquipmentForm(e = {}) {
 const act = (e, action, p) => store.api.rpc('equipment_action', { p_id: e.id, p_action: action, p });
 const head = (e) => `<p><b>${esc(e.name)}</b> <span class="muted">${esc(e.code)}${eqModel(e) ? ` · ${esc(eqModel(e))}` : ''}</span><br><span class="small">현재 위치: ${eqPlace(e, { ico: false })}</span></p>`;
 const placeFields = (e, { linked = false } = {}) => (linked ? '' : `
-  <label><span>보관위치 <small class="muted">(모르면 위치 미지정)</small></span><select name="location_id">${locationOptions(e.location_id, { blank: '위치 미지정', scope: 'all' })}</select></label>
+  <label><span>보관위치 <small class="muted">(모르면 위치 미지정)</small></span><select name="location_id">${locationOptions(e.location_id, { blank: '위치 미지정' })}</select></label>
   <label><span>세부 위치 <small class="muted">(선택)</small></span><input name="place_note" value="${esc(e.place_note || '')}" maxlength="200" placeholder="예: 창가 쪽 실험대 왼편"></label>`);
 const noteField = (label = '메모', ph = '') => `<label><span>${label} <small class="muted">(선택)</small></span><input name="note" maxlength="300" placeholder="${ph}"></label>`;
 const dueField = '<label><span>반입 예정일 <small class="muted">(선택 · 지나면 장비 메뉴에 표시)</small></span><input name="due" type="date"></label>';
@@ -166,6 +168,9 @@ export const EQ_ACTIONS = {
     body: `${head(e)}<p>폐기하면 목록에서 빠지고(“폐기 포함”을 켜면 보임) 이동·반출을 할 수 없습니다. 이력은 남고, 관리자가 폐기 취소할 수 있습니다.
       ${e.linked_location_id ? '<br><b>보관위치 연동이 풀립니다.</b> 보관위치와 그 안의 재고는 그대로입니다.' : ''}</p>${noteField('사유')}`,
     onSubmit: (f, d) => act(e, 'dispose', { note: d.note }) }),
+  found: (e) => modal({ title: '소재 확인됨', submitLabel: '확인됨',
+    body: `${head(e)}<p>장비 실사에서 찾지 못했던 장비입니다${e.check_note ? ` (${esc(e.check_note)})` : ''}. 지금 자리에 있는 것을 확인했으면 표시를 풉니다. 자리가 바뀌었으면 이 창 대신 <b>이동</b>을 쓰세요.</p>${noteField('메모', '예: 서랍 안에서 찾음')}`,
+    onSubmit: (f, d) => act(e, 'found', { note: d.note }) }),
   restore: async (e) => ((await confirmBox('폐기 취소', `<b>${esc(e.name)}</b> (${esc(e.code)}) 을(를) 다시 “정상” 상태로 되돌릴까요?`, { label: '폐기 취소' })) ? act(e, 'restore', {}) : undefined),
   edit: async (e) => ((await openEquipmentForm(e)) ? (await store.api.rpc('list_equipment')).find((x) => x.id === e.id) : undefined),
 };
@@ -175,7 +180,7 @@ export function availableActions(e, admin = isAdmin()) {
   if (e.status === '폐기') { if (admin) a.push(['restore', '폐기 취소']); }
   else if (e.whereabouts === '반출 중') a.push(['in', '반입']);
   else if (e.whereabouts === '수리 의뢰 중') a.push(['repair_in', '수리 완료']);
-  else { if (!moveBlocked(e)) a.push(['move', '이동']); a.push(['out', '반출'], ['repair_out', '수리 의뢰'], ['status', '상태 변경']); }
+  else { if (e.check_needed) a.push(['found', '소재 확인됨']); if (!moveBlocked(e)) a.push(['move', '이동']); a.push(['out', '반출'], ['repair_out', '수리 의뢰'], ['status', '상태 변경']); }
   if (admin) { a.push(['edit', '정보 수정']); if (e.status !== '폐기') a.push(['dispose', '폐기']); }
   return a;
 }
@@ -203,7 +208,7 @@ async function detail(e) {
     title: e.name, wide: true, cancelLabel: '닫기',
     body: `
       <div class="summary">
-        <span class="eq-code">${icon('qr', 15)} ${esc(e.code)}</span> ${eqStatusBadge(e.status)} ${eqWhereBadge(e)}<br>
+        <span class="eq-code">${icon('qr', 15)} ${esc(e.code)}</span> ${eqStatusBadge(e.status)} ${eqWhereBadge(e)} ${eqCheckBadge(e)}<br>
         위치: ${eqPlace(e)}
         ${info.length ? `<br>${info.map(([k, v]) => `${k} <b>${esc(v)}</b>`).join(' · ')}` : ''}
         ${e.note ? `<div class="muted">메모: ${esc(e.note)}</div>` : ''}

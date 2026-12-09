@@ -1,6 +1,6 @@
 // 실사: 위치를 골라 재고를 하나씩 확인(맞음 / 실제 수량), 차이는 사유별로 한 번에 반영
 import { store, esc, $, $$, fmtQty, fmtDate, fmtDateTime, daysUntil, locationTree, descendantIds, locationPath, locationOptions,
-  options, STATUSES, modal, toast, confirmBox, catTag, expiryBadge, refreshBootstrap, refreshAlertBadge, debounce, qtyUnit } from '../ui.js';
+  options, STATUSES, modal, toast, confirmBox, catTag, expiryBadge, refreshBootstrap, refreshAlertBadge, debounce, qtyUnit, hashParam } from '../ui.js';
 import { icon } from '../icons.js';
 import { exportStocktakes } from '../exports.js';
 import { scanWithCamera, parseBarcode } from '../scanner.js';
@@ -27,10 +27,26 @@ function ago(date) {
   return `${fmtDate(date)} <span class="muted">(${d === 0 ? '오늘' : `${d}일 전`})</span>`;
 }
 
+// 실사 메뉴: 재고 실사 / 장비 실사 탭. 재고 실사를 진행하는 동안(#/count?resume)에는 탭 없이 실사 화면만 보임
+let mode = 'stock';
 export async function render(root) {
   const draft = loadDraft();
-  if (draft && location.hash.includes('resume')) return counting(root, draft);
-  return start(root, draft);
+  if (draft && location.hash.includes('resume')) { mode = 'stock'; return counting(root, draft); }
+  if (hashParam('tab') === 'equipment') mode = 'eq';
+  root.innerHTML = `<div class="tabs"><button data-mode="stock">재고 실사</button><button data-mode="eq">장비 실사</button></div><div id="count-body"></div>`;
+  const show = async (m) => {
+    mode = m;
+    $$('.tabs [data-mode]', root).forEach((b) => b.classList.toggle('sel', b.dataset.mode === m));
+    // 탭마다 새 상자에 그림: 앞 탭이 늦게 받은 응답으로 지금 탭을 덮어쓰지 못하게 (떨어진 상자는 isConnected 가 false)
+    const body = document.createElement('div');
+    $('#count-body', root).replaceChildren(body);
+    try {
+      if (m === 'eq') await (await import('../equipment-count.js')).render(body);
+      else await start(body, loadDraft());
+    } catch (err) { if (body.isConnected) body.innerHTML = `<div class="card"><p class="form-error">${esc(err.message)}</p></div>`; }
+  };
+  root.querySelector('.tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) show(b.dataset.mode); });
+  await show(mode);
 }
 
 // ---------- 시작 화면 ----------

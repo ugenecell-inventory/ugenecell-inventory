@@ -196,8 +196,9 @@ export async function exportBackup() {
   ]);
   const stList = stAll;
   // 장비 (이전 DB 에는 없음 → 시트를 넣지 않음)
-  const eqSheets = equipmentReady() ? await Promise.all([import('./equipment-excel.js'), store.api.rpc('list_equipment'), store.api.rpc('list_equipment_events', { p_limit: ALL })])
-    .then(([m, list, events]) => m.equipmentSheets(list, events), () => []) : [];
+  const eqSheets = equipmentReady() ? await Promise.all([import('./equipment-excel.js'), store.api.rpc('list_equipment'), store.api.rpc('list_equipment_events', { p_limit: ALL }),
+    store.api.rpc('list_equipment_counts', { p_limit: 100000 }).catch(() => null)])
+    .then(([m, list, events, counts]) => m.equipmentSheets(list, events, counts), () => []) : [];
   const stItems = await store.api.rpc('list_stocktake_items');
   const first = [...tx, ...audit].map((r) => fmtDate(r.created_at)).filter(Boolean).sort()[0] || today();
   const cut = tx.length >= ALL || audit.length >= ALL;
@@ -206,7 +207,7 @@ export async function exportBackup() {
       ['용도', '보관·열람용 엑셀 자료입니다. DB 를 되살리는(복원) 용도가 아닙니다 — 복원은 GitHub 의 DB 백업 파일로 합니다.'],
       ...(cut ? [['주의', '기록이 엑셀 한도(약 100만 행)를 넘어 일부가 빠졌습니다. 기간별로 나눠 내보내세요.', 'red']] : []),
       ['', ''], ...stockSummary(products, stock, alerts), ['', ''], ['기록 기간', `${first} ~ ${today()} (입출고 ${tx.length}건 · 변경 이력 ${audit.length}건)`],
-      ['주문', `${orders.length}건`], ...(eqSheets.length ? [['장비', `${eqSheets[0].rows.length}대 (이력 ${eqSheets[2].rows.length}건)`]] : []), ['실사', `${stList.length}건 (항목 ${stItems.length}건)`], ['경고', `${alerts.length}건 (확인 ${alerts.filter((a) => a.ack).length}건)`],
+      ['주문', `${orders.length}건`], ...(eqSheets.length ? [['장비', `${eqSheets[0].rows.length}대 (이력 ${eqSheets.at(-1).rows.length}건)`]] : []), ['실사', `${stList.length}건 (항목 ${stItems.length}건)`], ['경고', `${alerts.length}건 (확인 ${alerts.filter((a) => a.ack).length}건)`],
       ['사용자 목록', users ? `${users.length}명 (관리자가 내려받을 때만 포함)` : '관리자가 내려받을 때만 포함']] },
     { name: '제품', title: '제품 목록', rows: productRows(products), freezeCols: 2, center: ['분류', '재고 상태', '단위'] },
     { name: '재고', title: '재고 상세 (보관위치순)', rows: stockDetail(stock), freezeCols: 3, center: ['분류', '관리상태', '소분', '단위', '남은 일수'] },
@@ -216,7 +217,7 @@ export async function exportBackup() {
     ...stocktakeSheets(stList, stItems, ' (모든 기간)'),
     ...eqSheets,
     { name: '경고', title: '경고 목록 (현재)', rows: alertRows(alerts), freezeCols: 2, center: ['구분', '단위', '남은 일수', '확인'], note: '회색 = 확인 완료' },
-    { name: '보관위치', title: '보관위치', rows: locationTree(true, 'all').map((l) => ({ 보관위치: l.path, 용도: l.scope === 'equipment' ? '장비 전용' : '', 메모: l.note, 상태: l.active ? '' : '숨김',
+    { name: '보관위치', title: '보관위치', rows: locationTree(true).map((l) => ({ 보관위치: l.path, 메모: l.note, 상태: l.active ? '' : '숨김',
       '최근 실사': l.last_count ? fmtDate(l.last_count) : '', _tone: l.active ? null : 'gray' })) },
     { name: '분류', title: '분류 (대분류 · 세부분류)', rows: categoryRows(), center: ['순서', '상태', '제품 수'] },
     ...(users ? [{ name: '사용자', title: '사용자 목록', rows: userRows(users), center: ['권한', '상태'], note: '비밀번호 정보는 포함하지 않음' }] : []),

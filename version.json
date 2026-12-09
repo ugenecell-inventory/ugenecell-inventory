@@ -1,7 +1,7 @@
 {
- "app": "2b4e7c7e3b",
- "schema": 8,
- "schemaHash": "b04d1cb10717ae4b",
+ "app": "cba402b391",
+ "schema": 9,
+ "schemaHash": "edb571eaa3de3986",
  "files": [
   "admin-guide.html",
   "css/style.css",
@@ -12,6 +12,7 @@
   "js/backend.js",
   "js/barcode-register.js",
   "js/config.js",
+  "js/equipment-count.js",
   "js/equipment-excel.js",
   "js/equipment.js",
   "js/exports.js",

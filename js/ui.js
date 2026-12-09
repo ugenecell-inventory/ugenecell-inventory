@@ -191,17 +191,8 @@ export async function confirmLargeQty(qty, unit = '') {
 }
 
 // ---------- 보관위치 ----------
-// scope: 'stock' = 보통 보관위치만 (재고 화면 · 입고 위치 선택의 기본값. 장비 전용 위치는 재고를 둘 수 없어 뺌)
-//        'all' = 장비 전용 위치까지 (장비 화면) / 'equipment' = 장비 전용 위치와 그 상위 (관리 > 장비 위치)
-export const isEquipmentLocation = (l) => l?.scope === 'equipment';
-export function locationTree(includeInactive = false, scope = 'stock') {
-  let list = store.locations.filter((l) => includeInactive || l.active);
-  if (scope === 'stock') list = list.filter((l) => !isEquipmentLocation(l));
-  else if (scope === 'equipment') {
-    const keep = new Set();
-    for (const l of list) if (isEquipmentLocation(l)) for (let p = l; p && !keep.has(p.id); p = store.locations.find((x) => x.id === p.parent_id)) keep.add(p.id);
-    list = store.locations.filter((l) => keep.has(l.id));
-  }
+export function locationTree(includeInactive = false) {
+  const list = store.locations.filter((l) => includeInactive || l.active);
   const byParent = new Map();
   for (const l of list) {
     const k = l.parent_id ?? 0;
@@ -254,8 +245,8 @@ export function locationIcon(id, { size = 15, inherit = false, slot = false } = 
   return `<span class="loc-ico ${k.cold ? 'cold' : ''}" title="${esc(name)}">${icon(LOCATION_KINDS.find(([n]) => n === name)[1], size)}</span>`;
 }
 
-export function locationOptions(selected, { blank = '', scope = 'stock' } = {}) {
-  const opts = locationTree(false, scope).map((l) =>
+export function locationOptions(selected, { blank = '' } = {}) {
+  const opts = locationTree().map((l) =>
     `<option value="${l.id}" ${String(l.id) === String(selected) ? 'selected' : ''}>${esc(l.path)}</option>`);
   return (blank ? `<option value="">${esc(blank)}</option>` : '') + opts.join('');
 }

@@ -181,53 +181,69 @@ test('장비 엑셀 일괄등록: 오류 줄만 빼고 등록, 줄 번호와 사
   assert.equal(ev[0].detail, '엑셀 일괄등록');
 });
 
-test('장비 전용 위치: 재고를 둘 수 없고, 하위는 모두 장비 전용, 재고가 있으면 전환 불가, 장비 엑셀이 만드는 위치는 장비 전용', async () => {
+test('장비 실사: 확인 · 못 찾음(소재 확인 필요 표시) · 자리 비움 · 다른 위치에서 발견(옮기기), 두 번 보내도 한 번만, 기록은 불변', async () => {
   const t = await setupDb();
-  const scopeOf = async (id) => (await t.rpc('bootstrap')).locations.find((l) => l.id === Number(id)).scope;
-  const room = await t.loc('실험실');
-  const shelf = await t.loc('실험실 > 선반');
-  assert.equal(await scopeOf(shelf), 'stock', '보통 보관위치가 기본');
-  // 장비 전용 위치는 재고 위치 아래에도, 최상위에도 만들 수 있음
-  const bench = Number(await t.rpc('save_location', { p: { name: '실험대 A', parent_id: room, scope: 'equipment' } }));
-  const eqRoom = Number(await t.rpc('save_location', { p: { name: '장비실', scope: 'equipment' } }));
-  assert.equal(await scopeOf(bench), 'equipment');
-  // 그 아래에 만드는 위치는 용도를 보내지 않아도 장비 전용
-  const slot = Number(await t.rpc('save_location', { p: { name: '1번 자리', parent_id: bench } }));
-  assert.equal(await scopeOf(slot), 'equipment');
-  await rejects(t.rpc('save_location', { p: { id: slot, name: '1번 자리', parent_id: bench, scope: 'stock' } }), /장비 전용 위치 "실험실 > 실험대 A" 아래에는 재고 위치를 둘 수 없습니다/);
-  await rejects(t.rpc('save_location', { p: { id: shelf, name: '선반', parent_id: eqRoom } }), /아래에는 재고 위치를 둘 수 없습니다/);
-  await rejects(t.rpc('save_location', { p: { name: 'x', scope: '아무거나' } }), /용도가 올바르지 않습니다/);
+  const lab = await t.loc('실험실'); const bench = await t.loc('실험실 > 실험대'); const other = await t.loc('분석실');
+  const mk = (p) => t.rpc('save_equipment', { p }).then(Number);
+  const a = await mk({ name: '원심분리기', location_id: bench });
+  const b = await mk({ name: '볼텍스', location_id: bench });
+  const c = await mk({ name: '피펫', location_id: lab });
+  const d = await mk({ name: '저울', location_id: other });        // 다른 위치로 되어 있는데 여기서 발견
+  const f = await mk({ name: '히팅블록', location_id: other });
+  const g = await mk({ name: '냉장고', linked_location_id: other });   // 연동 장비는 옮기지 않음
+  await t.rpc('equipment_action', { p_id: c, p_action: 'out', p: { to: '2층' } });
+  await t.rpc('equipment_action', { p_id: f, p_action: 'out', p: { to: '3층' } });
 
-  // 재고는 장비 전용 위치에 둘 수 없음: 입고 · 이동 · 엑셀 모두
-  const pid = await t.product({ name: 'Taq', company: 'T', cat_no: 'T1' });
-  await rejects(t.rpc('receive', { p: { product_id: pid, qty: 1, location_id: bench } }), /장비 전용 위치라 재고를 둘 수 없습니다/);
-  const lot = await t.rpc('receive', { p: { product_id: pid, qty: 3, location_id: shelf } });
-  await rejects(t.rpc('move_stock', { p_lot: lot, p_from: shelf, p_to: eqRoom, p_qty: 1 }), /장비 전용 위치라 재고를 둘 수 없습니다/);
-  const imp = await t.rpc('import_rows', { rows: [{ _row: 2, category: '시약', name: 'Taq', company: 'T', cat_no: 'T1', unit: '병', qty: 1, location: '장비실' }], p_skip_errors: true });
-  assert.equal(imp.ok, 0); assert.match(imp.errors[0].message, /장비 전용 위치/);
-  assert.ok(await t.ledgerOk());
+  await rejects(t.rpc('submit_equipment_count', { p: { location_id: lab, items: [], extras: [] } }), /확인한 장비가 없습니다/);
+  await rejects(t.rpc('submit_equipment_count', { p: { location_id: lab, items: [{ equipment_id: a, result: '몰라' }] } }), /실사 결과가 올바르지 않습니다/);
+  t.as('member');   // 장비 실사는 누구나
+  const payload = { location_id: lab, note: '분기 실사', token: 'tok-1',
+    items: [{ equipment_id: a, result: 'found' }, { equipment_id: b, result: 'missing', note: '실험대에 없음' }, { equipment_id: c, result: 'away' }],
+    extras: [{ equipment_id: d, move: true }, { equipment_id: f, move: true }, { equipment_id: g, move: true }] };
+  const id = await t.rpc('submit_equipment_count', { p: payload });
+  assert.equal(await t.rpc('submit_equipment_count', { p: payload }), id, '같은 실사를 다시 보내면 같은 기록');
+  assert.equal((await t.rpc('list_equipment_counts')).length, 1);
 
-  // 재고가 있는 위치(하위 포함)는 장비 전용으로 바꿀 수 없고, 비우면 하위까지 함께 바뀜
-  await rejects(t.rpc('save_location', { p: { id: room, name: '실험실', scope: 'equipment' } }), /재고가 있어 장비 전용으로 바꿀 수 없습니다/);
-  await t.rpc('consume', { p_lot: lot, p_location: shelf, p_qty: 3 });
-  await t.rpc('save_location', { p: { id: room, name: '실험실', scope: 'equipment' } });
-  assert.deepEqual([await scopeOf(room), await scopeOf(shelf)], ['equipment', 'equipment']);
-  // 되돌리기: 상위부터. 순서 바꾸기처럼 용도를 보내지 않는 저장은 용도를 건드리지 않음
-  await t.rpc('save_location', { p: { id: room, name: '실험실', sort_order: 30 } });
-  assert.equal(await scopeOf(room), 'equipment');
-  await t.rpc('save_location', { p: { id: room, name: '실험실', scope: 'stock' } });
-  assert.deepEqual([await scopeOf(room), await scopeOf(shelf)], ['stock', 'equipment'], '하위는 하나씩 되돌림');
-  const audit = await t.rpc('list_audit', { p_entity: '보관위치', p_entity_id: String(room) });
-  assert.ok(audit.some((a) => /용도: 재고 · 장비 함께 → 장비 전용/.test(a.detail)));
+  const list = await t.rpc('list_equipment_counts');
+  assert.deepEqual([list[0].location, list[0].found, list[0].missing, list[0].away, list[0].extra, list[0].user_name, list[0].note], ['실험실', 1, 1, 1, 3, '연구원', '분기 실사']);
+  const det = await t.rpc('get_equipment_count', { p_id: id });
+  assert.deepEqual(det.items.map((i) => [i.name, i.result]), [['볼텍스', '못 찾음'], ['냉장고', '다른 위치에서 발견'], ['저울', '다른 위치에서 발견'], ['히팅블록', '다른 위치에서 발견'], ['피펫', '자리 비움'], ['원심분리기', '확인']]);
+  assert.equal(det.items[0].place, '실험실 > 실험대'); assert.equal(det.items[0].note, '실험대에 없음');
 
-  // 장비는 두 종류의 위치 어디에나 둘 수 있음. 장비 엑셀이 새로 만드는 위치는 장비 전용
-  const e1 = await t.rpc('save_equipment', { p: { name: '원심분리기', location_id: bench } });
-  await t.rpc('equipment_action', { p_id: e1, p_action: 'move', p: { location_id: room } });
-  const res = await t.rpc('import_equipment', { p_rows: [{ _row: 2, name: 'PCR', location: '분석실 > 벤치 2' }, { _row: 3, name: '저울', location: '실험실 > 새 자리' }] });
-  assert.equal(res.ok, 2);
-  const locs = (await t.rpc('bootstrap')).locations;
-  assert.deepEqual(['분석실', '분석실 > 벤치 2', '실험실 > 새 자리'].map((p) => locs.find((l) => l.path === p).scope), ['equipment', 'equipment', 'equipment']);
-  // 시약 엑셀이 만드는 위치는 지금처럼 보통 보관위치
-  await t.rpc('import_rows', { rows: [{ _row: 2, category: '시약', name: 'Taq', company: 'T', cat_no: 'T1', unit: '병', qty: 1, location: '냉장고 9' }] });
-  assert.equal((await t.rpc('bootstrap')).locations.find((l) => l.path === '냉장고 9').scope, 'stock');
+  // 못 찾은 장비: 표시가 붙고 이력에 남음
+  let eb = await eq(t, b);
+  assert.equal(eb.check_needed, true); assert.equal(eb.check_note, '실험대에 없음');
+  assert.deepEqual(await events(t, b), ['소재 확인 필요', '등록']);
+  // 다른 위치에서 발견: 제자리 장비만 이 위치로 옮김. 반출 중 · 연동 장비는 기록만
+  assert.equal((await eq(t, d)).location_id, lab);
+  assert.deepEqual(await events(t, d), ['이동', '등록']);
+  assert.equal((await eq(t, f)).location_id, other); assert.equal((await eq(t, f)).whereabouts, '반출 중');
+  assert.equal((await eq(t, g)).location_id, other);
+  assert.equal((await eq(t, a)).check_needed, false);
+
+  // 다시 찾음: "소재 확인" 동작, 이동, 다음 실사의 확인 모두 표시를 풂
+  await rejects(t.rpc('equipment_action', { p_id: a, p_action: 'found', p: {} }), /소재 확인이 필요한 장비가 아닙니다/);
+  await t.rpc('equipment_action', { p_id: b, p_action: 'found', p: { note: '서랍에서 찾음' } });
+  assert.equal((await eq(t, b)).check_needed, false);
+  await t.rpc('submit_equipment_count', { p: { location_id: bench, token: 'tok-2', items: [{ equipment_id: b, result: 'missing' }, { equipment_id: a, result: 'missing' }] } });
+  await t.rpc('equipment_action', { p_id: b, p_action: 'move', p: { location_id: lab } });
+  assert.equal((await eq(t, b)).check_needed, false, '이동하면 풀림');
+  await t.rpc('submit_equipment_count', { p: { location_id: bench, token: 'tok-3', items: [{ equipment_id: a, result: 'found' }] } });
+  assert.equal((await eq(t, a)).check_needed, false, '다음 실사에서 확인되면 풀림');
+  assert.deepEqual((await events(t, a)).slice(0, 2), ['소재 확인', '소재 확인 필요']);
+
+  // 위치 미지정 장비 대상 실사, 폐기 장비는 대상 아님
+  t.as('admin');
+  const n = await mk({ name: '미지정 장비' });
+  const z = await t.rpc('submit_equipment_count', { p: { location_id: null, items: [{ equipment_id: n, result: 'found' }] } });
+  assert.equal((await t.rpc('get_equipment_count', { p_id: z })).location, '위치 미지정');
+  await t.rpc('equipment_action', { p_id: n, p_action: 'dispose', p: {} });
+  await rejects(t.rpc('submit_equipment_count', { p: { location_id: null, items: [{ equipment_id: n, result: 'found' }] } }), /폐기된 장비는 실사 대상이 아닙니다/);
+  assert.equal((await t.rpc('list_equipment_counts')).length, 4, '오류가 난 실사는 기록되지 않음');
+
+  await rejects(t.db.query(`delete from public.equipment_counts`), /수정하거나 삭제할 수 없습니다/);
+  await rejects(t.db.query(`update public.equipment_count_items set result = '확인'`), /수정하거나 삭제할 수 없습니다/);
+  t.as('pending');
+  await rejects(t.rpc('list_equipment_counts'), /승인 대기/);
+  await rejects(t.rpc('submit_equipment_count', { p: { items: [{ equipment_id: a, result: 'found' }] } }), /승인 대기/);
 });

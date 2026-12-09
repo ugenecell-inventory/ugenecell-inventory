@@ -5,7 +5,7 @@
 --
 -- 지우는 것 : 제품, 재고(Lot·수량), 입출고 기록, 주문, 실사 기록,
 --             경고 확인 기록, 제품 합치기 기록, 제품·Lot 변경 이력
--- 남기는 것 : 사용자, 보관위치, 분류, 설정, 장비와 장비 이력, 사용자·보관위치·분류·설정·장비 변경 이력
+-- 남기는 것 : 사용자, 보관위치, 분류, 설정, 장비와 장비 이력 · 장비 실사 기록, 사용자·보관위치·분류·설정·장비 변경 이력
 --
 -- 실행 전에
 --   1) 비공개 저장소 Ugenecell/inventory-backup > Actions > "DB backup" > Run workflow 로 직전 백업을 받습니다. (되돌릴 유일한 방법)
@@ -20,7 +20,7 @@ declare
   v_confirm text := '아니오';   -- ← 실행하려면 '초기화' 로 바꾸세요
   v_tables  text[] := array['products','lots','stock','transactions','orders','order_events',
                             'stocktakes','stocktake_items','stocktake_sessions','alert_acks','product_merges','product_not_same'];
-  v_keep    text[] := array['profiles','locations','categories','subcategories','settings','equipment','equipment_events'];
+  v_keep    text[] := array['profiles','locations','categories','subcategories','settings','equipment','equipment_events','equipment_counts','equipment_count_items'];
   t text; n bigint; v_audit bigint; v_summary text := '';
 begin
   if v_confirm <> '초기화' then

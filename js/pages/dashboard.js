@@ -56,7 +56,7 @@ export async function render(root) {
       <a class="btn" href="#/excel">${icon('sheet', 16)} 엑셀 일괄등록</a>
     </div>
     ${todo.length ? `<p class="todo-note small">${icon('clipboard', 14)} <b>정리 필요</b> ${todo.map(([n, href, label, u]) => `<a href="${href}">${label} ${n}${u}</a>`).join(' · ')} <span class="muted">— 급하지 않습니다. 알게 될 때 채워 넣으세요.</span></p>` : ''}
-    ${eqc && (eqc.out || eqc.repair) ? `<p class="todo-note small">${icon('equip', 14)} <b>장비</b> <a href="#/equipment">반출 중 ${eqc.out}대 · 수리 의뢰 중 ${eqc.repair}대</a>${eqc.overdue ? ` · <a href="#/equipment" class="low">반입 예정일 지남 ${eqc.overdue}대</a>` : ''}</p>` : ''}
+    ${eqc && (eqc.out || eqc.repair || eqc.check) ? `<p class="todo-note small">${icon('equip', 14)} <b>장비</b> <a href="#/equipment">반출 중 ${eqc.out}대 · 수리 의뢰 중 ${eqc.repair}대</a>${eqc.overdue ? ` · <a href="#/equipment" class="low">반입 예정일 지남 ${eqc.overdue}대</a>` : ''}${eqc.check ? ` · <a href="#/equipment" class="low">소재 확인 필요 ${eqc.check}대</a>` : ''}</p>` : ''}
     <div class="cols">
       <section class="card">
         <div class="card-head"><h3>최근 기록</h3><a href="#/history" class="more">전체 보기 ${icon('arrowRight', 14)}</a></div>

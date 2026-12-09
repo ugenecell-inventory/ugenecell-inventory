@@ -1,7 +1,7 @@
 // 장비 현황: 왼쪽 보관위치 나무 + 장비 목록(목록 · 모델별 · 위치별), QR 스캔으로 찾기, 끌어다 놓아 이동, 등록(관리자)
-import { store, esc, $, $$, debounce, options, isEquipmentLocation, locationTree, locationKind, locationIcon, locationPath, descendantIds, hashParam, toast } from '../ui.js';
+import { store, esc, $, $$, debounce, options, locationTree, locationKind, locationIcon, locationPath, descendantIds, hashParam, toast } from '../ui.js';
 import { icon } from '../icons.js';
-import { EQ_SCHEMA, EQ_STATUSES, EQ_WHERE, EQ_ACTIONS, equipmentReady, eqStatusBadge, eqWhereBadge, eqPlace, eqModel, filterEquipment, groupEquipment, equipmentCounts,
+import { EQ_SCHEMA, EQ_STATUSES, EQ_WHERE, EQ_ACTIONS, equipmentReady, eqStatusBadge, eqWhereBadge, eqCheckBadge, eqPlace, eqModel, filterEquipment, groupEquipment, equipmentCounts,
   equipmentByLocation, moveBlocked, showEquipment, openEquipmentForm, openByCode, scanEquipment, refreshEquipmentBadge } from '../equipment.js';
 
 // loc: '' 전체 / 'none' 위치 미지정 / 보관위치 id(숫자)
@@ -35,9 +35,10 @@ export async function render(root) {
           <input id="eq-q" type="search" placeholder="장비명, 코드, 모델, 시리얼, 담당자, 위치 검색" value="${esc(state.q)}">
           <button class="btn" id="eq-scan" title="장비의 QR 라벨을 찍어 바로 엽니다">${icon('qr', 18)}<span class="hide-sm">QR 스캔</span></button>
           <select id="eq-status">${options(EQ_STATUSES, state.status, '전체 상태')}</select>
-          <select id="eq-where"><option value="">전체 소재</option>${EQ_WHERE.map((w) => `<option ${state.where === w ? 'selected' : ''}>${w}</option>`).join('')}<option value="overdue" ${state.where === 'overdue' ? 'selected' : ''}>반입 예정일 지남</option></select>
+          <select id="eq-where"><option value="">전체 소재</option>${EQ_WHERE.map((w) => `<option ${state.where === w ? 'selected' : ''}>${w}</option>`).join('')}<option value="overdue" ${state.where === 'overdue' ? 'selected' : ''}>반입 예정일 지남</option><option value="check" ${state.where === 'check' ? 'selected' : ''}>소재 확인 필요</option></select>
           <label class="check"><input type="checkbox" id="eq-disposed" ${state.disposed ? 'checked' : ''}> 폐기 포함</label>
           ${admin ? `<a class="btn" href="#/excel" title="장비 엑셀 올리기 · 내려받기 · 라벨용 코드 목록">${icon('sheet', 16)} 엑셀</a><button class="btn primary" id="eq-new">${icon('plus', 16)} 새 장비</button>` : ''}
+          <a class="btn" href="#/count?tab=equipment" title="위치별로 장비가 제자리에 있는지 확인">${icon('clipboard', 16)} 장비 실사</a>
         </div>
         <div id="eq-title" class="stock-title"></div>
         <div id="eq-sum" class="eq-sum"></div>
@@ -59,7 +60,7 @@ export async function render(root) {
   const drawTree = () => {
     const pool = filterEquipment(rows, filter(false));
     const at = equipmentByLocation(pool, { disposed: true });   // pool 이 이미 폐기 포함 여부를 걸렀음
-    const tree = locationTree(false, 'all');   // 보통 보관위치 + 장비 전용 위치
+    const tree = locationTree();
     const total = (id) => [...descendantIds(id)].reduce((s, x) => s + (at.get(x) || 0), 0);
     const hasKids = new Set(tree.map((l) => l.parent_id).filter(Boolean));
     const terms = state.locQ.toLowerCase().split(' ').filter(Boolean);
@@ -89,9 +90,8 @@ export async function render(root) {
       <div class="loc-node ${state.loc === '' ? 'sel' : ''}" data-loc=""><span>전체</span><span class="loc-all">${hits ? `<span class="muted small">검색 ${hits.size}곳</span>` : hasKids.size ? `<button type="button" class="tw-all" data-twall="${allOpen ? 'close' : 'open'}">${allOpen ? '모두 접기' : '모두 펼치기'}</button>` : ''}<span class="cnt">${pool.length}</span></span></div>
       <div class="loc-node ${state.loc === 'none' ? 'sel' : ''}" data-loc="none" title="보관위치를 정하지 않은 장비. 장비 행을 여기로 끌어다 놓으면 위치 미지정으로 바꿉니다."><span class="ln"><span class="tw"></span><span class="loc-ico" style="width:15px"></span>위치 미지정</span><span class="cnt">${noLoc || ''}</span></div>
       ${visible.map((l) => `<div class="loc-node ${state.loc === l.id ? 'sel' : ''} ${hits && !hits.has(l.id) ? 'dim' : ''}" data-loc="${l.id}" style="padding-left:${4 + l.depth * 16}px" title="${esc(l.path)}${locationKind(l.id).kind ? ` · ${esc(locationKind(l.id).kind)}` : ''}${l.note ? '\n' + esc(l.note) : ''}">
-          <span class="ln">${tw(l)}${locationIcon(l.id, { slot: true })}${esc(l.name)}${isEquipmentLocation(l) ? `<span class="eq-only" title="장비 전용 위치 (재고 화면에는 나오지 않음)">${icon('equip', 11)}</span>` : ''}</span><span class="cnt">${total(l.id) || ''}</span></div>`).join('')}
-      ${tree.length ? (hits && !hits.size ? '<p class="muted small">일치하는 위치가 없습니다.</p>' : '') : '<p class="muted small">보관위치가 없습니다. 위치 없이도 장비를 등록할 수 있습니다.</p>'}
-      ${admin ? '<p class="small loc-foot"><a href="#/admin?tab=eqloc">장비 위치 관리</a></p>' : ''}`;
+          <span class="ln">${tw(l)}${locationIcon(l.id, { slot: true })}${esc(l.name)}</span><span class="cnt">${total(l.id) || ''}</span></div>`).join('')}
+      ${tree.length ? (hits && !hits.size ? '<p class="muted small">일치하는 위치가 없습니다.</p>' : '') : '<p class="muted small">보관위치가 없습니다. 위치 없이도 장비를 등록할 수 있습니다.</p>'}`;
   };
 
   const row = (e, child = false) => `
@@ -100,7 +100,7 @@ export async function render(root) {
       <td class="card-title"><b>${esc(e.name)}</b>${eqModel(e) ? `<div class="muted small">${esc(eqModel(e))}${e.serial_no ? ` · S/N ${esc(e.serial_no)}` : ''}</div>` : e.serial_no ? `<div class="muted small">S/N ${esc(e.serial_no)}</div>` : ''}</td>
       <td data-label="위치" class="small">${eqPlace(e)}</td>
       <td data-label="담당자">${esc(e.owner) || '<span class="muted">-</span>'}</td>
-      <td data-label="상태">${eqStatusBadge(e.status)} ${eqWhereBadge(e)}</td>
+      <td data-label="상태">${eqStatusBadge(e.status)} ${eqWhereBadge(e)} ${eqCheckBadge(e)}</td>
       <td class="eq-grip">${moveBlocked(e) ? '' : `<span class="drag-handle" title="끌어서 위치로 이동">${icon('grip', 16)}</span>`}</td>
     </tr>`;
 
@@ -110,7 +110,7 @@ export async function render(root) {
     const c = equipmentCounts(rows);
     const chip = (n, label, set, cls = '') => (n ? `<button type="button" class="eq-chip ${cls}" data-set='${JSON.stringify(set)}'>${label} <b>${n}</b></button>` : '');
     $('#eq-sum').innerHTML = `<span>전체 <b>${c.total}</b>대</span>${chip(c.out, '반출 중', { where: '반출 중' })}${chip(c.repair, '수리 의뢰 중', { where: '수리 의뢰 중' })}
-      ${chip(c.overdue, '반입 예정일 지남', { where: 'overdue' }, 'red')}${chip(c.noLoc, '위치 미지정', { loc: 'none' })}`;
+      ${chip(c.overdue, '반입 예정일 지남', { where: 'overdue' }, 'red')}${chip(c.check, '소재 확인 필요', { where: 'check' }, 'red')}${chip(c.noLoc, '위치 미지정', { loc: 'none' })}`;
     const list = filterEquipment(rows, filter());
     $('#eq-title').innerHTML = `<b>${state.loc === '' ? '전체 위치' : state.loc === 'none' ? '위치 미지정' : esc(locationPath(state.loc))}</b> <span class="muted">· ${list.length}대${typeof state.loc === 'number' ? ' (하위 위치 포함)' : ''}</span>`;
     const tb = $('#eq-table tbody');

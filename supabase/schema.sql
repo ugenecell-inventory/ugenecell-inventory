@@ -33,11 +33,9 @@ create table if not exists public.locations (
 );
 -- 보관위치 종류 (아이콘 표시용). null = 아직 정하지 않음(아래에서 이름으로 한 번 추천), '' = 없음(상위 위치를 따름)
 alter table public.locations add column if not exists kind text;
--- 용도: 'stock' = 재고 · 장비가 함께 쓰는 보통 보관위치, 'equipment' = 장비 전용 (재고 화면 · 입고 위치 선택에 나오지 않고 재고를 둘 수 없음)
--- 장비 전용 위치의 하위는 모두 장비 전용이다. 관리 > 장비 위치에서 따로 관리한다.
-alter table public.locations add column if not exists scope text not null default 'stock';
+-- (DB 버전 8 에서 잠시 있던 '장비 전용 위치' 구분은 없앰: 위치는 재고 · 장비가 함께 쓰는 한 목록. 그때 만든 장비 전용 위치는 보통 보관위치가 됨)
 alter table public.locations drop constraint if exists locations_scope_check;
-alter table public.locations add constraint locations_scope_check check (scope in ('stock','equipment'));
+alter table public.locations drop column if exists scope;
 create or replace function public._location_kinds() returns text[] language sql immutable as $$
   select array['공간','냉장고','냉동고','냉장/냉동고','초저온','서랍장','선반','시약장','캐비닛','박스','스토리지박스'];
 $$;
@@ -425,9 +423,6 @@ language plpgsql security definer set search_path = public as $$
 declare cur numeric; nxt numeric;
 begin
   if p_loc is null then raise exception '보관위치를 지정하세요.'; end if;
-  if p_delta > 0 and exists (select 1 from public.locations where id = p_loc and scope = 'equipment') then
-    raise exception '"%" 은(는) 장비 전용 위치라 재고를 둘 수 없습니다. 다른 보관위치를 고르세요. (용도는 관리 > 장비 위치에서 바꿉니다)', public.location_path(p_loc);
-  end if;
   perform 1 from public.lots where id = p_lot for update;
   if not found then raise exception '재고단위를 찾을 수 없습니다.'; end if;
   insert into public.stock(lot_id, location_id, qty) values (p_lot, p_loc, 0) on conflict do nothing;
@@ -569,7 +564,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 8 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 9 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -582,7 +577,7 @@ begin
     'me', to_jsonb(me),
     'locations', coalesce((select jsonb_agg(jsonb_build_object(
         'id', id, 'parent_id', parent_id, 'name', name, 'note', note,
-        'sort_order', sort_order, 'active', active, 'kind', coalesce(kind, ''), 'scope', scope, 'path', public.location_path(id),
+        'sort_order', sort_order, 'active', active, 'kind', coalesce(kind, ''), 'path', public.location_path(id),
         'last_count', (select max(st.created_at) from public.stocktakes st where public.locations.id = any(st.location_ids)))
         order by sort_order, name) from public.locations), '[]'),
     'settings', coalesce((select jsonb_object_agg(key, value) from public.settings), '{}'),
@@ -1339,9 +1334,8 @@ end $$;
 -- rows: [{category,name,company,cat_no,unit,qty,lot_no,expiry_date,status,location,spec,cas_no,hazard,description,min_stock,note}]
 -- location: "냉동고 -20 > 선반 1 > 박스 A" 형식. 없으면 자동 생성.
 
-drop function if exists public._location_by_path(text);
--- p_scope: 없는 위치를 새로 만들 때의 용도 (장비 엑셀은 'equipment'). 장비 전용 위치 아래에 만드는 것은 언제나 장비 전용
-create or replace function public._location_by_path(p_path text, p_scope text default 'stock') returns bigint
+drop function if exists public._location_by_path(text, text);   -- 버전 8 의 모양
+create or replace function public._location_by_path(p_path text) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare part text; cur bigint := null; nxt bigint; v_active boolean;
 begin
@@ -1355,11 +1349,8 @@ begin
       raise exception '"%" 은(는) 숨긴 보관위치입니다. 관리 > 보관위치에서 되살리거나 다른 위치를 쓰세요.', part;
     end if;
     if nxt is null then
-      insert into public.locations(parent_id, name, kind, scope)
-      values (cur, part, public._guess_location_kind(part),
-              case when p_scope = 'equipment' or exists (select 1 from public.locations where id = cur and scope = 'equipment') then 'equipment' else 'stock' end)
-      returning id into nxt;
-      perform public._audit('보관위치', nxt::text, public.location_path(nxt), '추가', '엑셀 일괄등록으로 자동 생성' || case when p_scope = 'equipment' then ' (장비 전용 위치)' else '' end);
+      insert into public.locations(parent_id, name, kind) values (cur, part, public._guess_location_kind(part)) returning id into nxt;
+      perform public._audit('보관위치', nxt::text, public.location_path(nxt), '추가', '엑셀 일괄등록으로 자동 생성');
     end if;
     cur := nxt;
   end loop;
@@ -1448,25 +1439,20 @@ create or replace function public.save_location(p jsonb) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare v_id bigint; v_parent bigint := nullif(p->>'parent_id','')::bigint; old public.locations; o jsonb; n jsonb; v_detail text;
   v_kind text := trim(coalesce(p->>'kind',''));
-  v_scope text := nullif(trim(coalesce(p->>'scope','')), ''); v_pscope text;
 begin
   perform public._require_admin();
   if coalesce(trim(p->>'name'),'') = '' then raise exception '위치 이름을 입력하세요.'; end if;
-  if v_scope is not null and v_scope not in ('stock','equipment') then raise exception '위치 용도가 올바르지 않습니다: %', v_scope; end if;
-  select scope into v_pscope from public.locations where id = v_parent;
   if v_kind <> '' and not (v_kind = any(public._location_kinds())) then
     raise exception '보관위치 종류 "%"은(는) 없습니다. (%)', v_kind, array_to_string(public._location_kinds(), ', ');
   end if;
   begin
     if (p->>'id') is null then
       -- 종류를 보내지 않으면 이름으로 추천 (순서 바꾸기·옮기기처럼 종류 없이 저장하는 호출은 기존 종류를 유지)
-      -- 장비 전용 위치 아래에 만드는 위치는 언제나 장비 전용
-      insert into public.locations(parent_id, name, note, sort_order, kind, scope)
+      insert into public.locations(parent_id, name, note, sort_order, kind)
       values (v_parent, trim(p->>'name'), coalesce(p->>'note',''), coalesce((p->>'sort_order')::int, 0),
-              case when p ? 'kind' then v_kind else public._guess_location_kind(p->>'name') end,
-              case when v_pscope = 'equipment' then 'equipment' else coalesce(v_scope, 'stock') end)
+              case when p ? 'kind' then v_kind else public._guess_location_kind(p->>'name') end)
       returning id into v_id;
-      perform public._audit('보관위치', v_id::text, public.location_path(v_id), '추가', case when v_pscope = 'equipment' or v_scope = 'equipment' then '장비 전용 위치' else '' end);
+      perform public._audit('보관위치', v_id::text, public.location_path(v_id), '추가', '');
     else
       v_id := (p->>'id')::bigint;
       select * into old from public.locations where id = v_id for update;
@@ -1488,31 +1474,17 @@ begin
           raise exception '장비가 놓여 있거나 장비와 연동된 위치는 숨길 수 없습니다. 장비 메뉴에서 먼저 옮기거나 연동을 푸세요.';
         end if;
       end if;
-      -- 용도: 보내지 않으면 그대로. 장비 전용 위치 아래로 옮기거나 그 아래에 있는 위치는 장비 전용이어야 함
-      v_scope := coalesce(v_scope, old.scope);
-      if v_pscope = 'equipment' and v_scope = 'stock' then
-        raise exception '장비 전용 위치 "%" 아래에는 재고 위치를 둘 수 없습니다. 먼저 상위 위치를 바꾸거나, 이 위치도 장비 전용으로 바꾸세요.', public.location_path(v_parent);
-      end if;
-      if v_scope = 'equipment' and old.scope = 'stock' then
-        if exists (with recursive d(id) as (select v_id union all select l.id from public.locations l join d on l.parent_id = d.id)
-                   select 1 from public.stock s join d on d.id = s.location_id where s.qty > 0) then
-          raise exception '이 위치나 하위 위치에 재고가 있어 장비 전용으로 바꿀 수 없습니다. 재고를 먼저 다른 위치로 옮기세요.';
-        end if;
-        -- 하위 위치도 함께 장비 전용으로
-        with recursive d(id) as (select v_id union all select l.id from public.locations l join d on l.parent_id = d.id)
-        update public.locations l set scope = 'equipment' from d where l.id = d.id and l.id <> v_id;
-      end if;
       o := jsonb_build_object('name', old.name, 'parent', coalesce(public.location_path(old.parent_id), '(최상위)'), 'note', old.note, 'active', old.active,
-                              'kind', coalesce(nullif(old.kind, ''), '(없음)'), 'scope', case old.scope when 'equipment' then '장비 전용' else '재고 · 장비 함께' end);
+                              'kind', coalesce(nullif(old.kind, ''), '(없음)'));
       update public.locations set parent_id = v_parent, name = trim(p->>'name'),
         note = coalesce(p->>'note',''), sort_order = coalesce((p->>'sort_order')::int, sort_order),
         active = coalesce((p->>'active')::boolean, active),
-        kind = case when p ? 'kind' then v_kind else kind end, scope = v_scope
+        kind = case when p ? 'kind' then v_kind else kind end
       where id = v_id;
       select jsonb_build_object('name', name, 'parent', coalesce(public.location_path(parent_id), '(최상위)'), 'note', note, 'active', active,
-                                'kind', coalesce(nullif(kind, ''), '(없음)'), 'scope', case scope when 'equipment' then '장비 전용' else '재고 · 장비 함께' end)
+                                'kind', coalesce(nullif(kind, ''), '(없음)'))
         into n from public.locations where id = v_id;
-      v_detail := public._diff(o, n, '{"name":"이름","parent":"상위 위치","note":"메모","active":"사용","kind":"종류","scope":"용도"}');
+      v_detail := public._diff(o, n, '{"name":"이름","parent":"상위 위치","note":"메모","active":"사용","kind":"종류"}');
       if v_detail is not null then perform public._audit('보관위치', v_id::text, public.location_path(v_id), '수정', v_detail); end if;
     end if;
   exception when unique_violation then
@@ -2471,7 +2443,7 @@ begin
   return v_id;
 end $$;
 
--- 장비 동작: move(이동) · out(반출) · in(반입) · repair_out(수리 의뢰) · repair_in(수리 완료) · status(상태 변경)
+-- 장비 동작: move(이동) · out(반출) · in(반입) · repair_out(수리 의뢰) · repair_in(수리 완료) · status(상태 변경) · found(소재 확인)
 --            dispose(폐기, 관리자) · restore(폐기 취소, 관리자). 바뀐 장비를 돌려줌
 create or replace function public.equipment_action(p_id bigint, p_action text, p jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -2496,7 +2468,7 @@ begin
     v_loc := public._equipment_location(nullif(p->>'location_id', '')::bigint);
     v_place := trim(coalesce(p->>'place_note', ''));
     if v_loc is not distinct from e.location_id and v_place = e.place_note then raise exception '지금 위치와 같습니다.'; end if;
-    update public.equipment set location_id = v_loc, place_note = v_place where id = p_id;
+    update public.equipment set location_id = v_loc, place_note = v_place, check_needed = false, check_note = '' where id = p_id;
     perform public._equipment_event(p_id, '이동', v_from, public._equipment_place(v_loc, v_place), v_note);
 
   elsif p_action in ('out', 'repair_out') then
@@ -2518,7 +2490,8 @@ begin
     v_place := case when p ? 'place_note' then trim(coalesce(p->>'place_note', '')) else e.place_note end;
     v_status := case when p_action = 'repair_in' then coalesce(nullif(trim(coalesce(p->>'status', '')), ''), '정상') else e.status end;
     if v_status not in ('정상', '점검 필요', '고장') then raise exception '상태 "%" 은(는) 쓸 수 없습니다.', v_status; end if;
-    update public.equipment set whereabouts = '제자리', out_to = '', out_due = null, location_id = v_loc, place_note = v_place, status = v_status where id = p_id;
+    update public.equipment set whereabouts = '제자리', out_to = '', out_due = null, location_id = v_loc, place_note = v_place, status = v_status,
+      check_needed = false, check_note = '' where id = p_id;
     perform public._equipment_event(p_id, case when p_action = 'in' then '반입' else '수리 완료' end, e.out_to, public._equipment_place(v_loc, v_place),
       concat_ws(' · ', nullif(v_note, ''), case when v_status <> e.status then '상태 ' || e.status || ' → ' || v_status end));
 
@@ -2529,9 +2502,16 @@ begin
     update public.equipment set status = v_status where id = p_id;
     perform public._equipment_event(p_id, '상태 변경', '', '', concat_ws(' · ', e.status || ' → ' || v_status, nullif(v_note, '')));
 
+  elsif p_action = 'found' then
+    -- 실사에서 못 찾았던 장비를 찾음 (자리는 그대로일 때. 자리가 바뀌었으면 이동을 씀)
+    if not e.check_needed then raise exception '소재 확인이 필요한 장비가 아닙니다.'; end if;
+    update public.equipment set check_needed = false, check_note = '' where id = p_id;
+    perform public._equipment_event(p_id, '소재 확인', '', v_from, v_note);
+
   elsif p_action = 'dispose' then
     perform public._require_admin();
-    update public.equipment set status = '폐기', whereabouts = '제자리', out_to = '', out_due = null, linked_location_id = null where id = p_id;
+    update public.equipment set status = '폐기', whereabouts = '제자리', out_to = '', out_due = null, linked_location_id = null,
+      check_needed = false, check_note = '' where id = p_id;
     perform public._equipment_event(p_id, '폐기', v_from, '', concat_ws(' · ', nullif(v_note, ''),
       case when e.whereabouts <> '제자리' then e.whereabouts || ' 상태에서 폐기 (' || e.out_to || ')' end,
       case when e.linked_location_id is not null then '보관위치 연동 해제: ' || public.location_path(e.linked_location_id) end));
@@ -2557,7 +2537,7 @@ begin
   for r in select * from jsonb_array_elements(coalesce(p_rows, '[]')) loop
     i := i + 1;
     begin
-      v_loc := public._location_by_path(r->>'location', 'equipment');   -- 없는 위치는 장비 전용 위치로 만듦
+      v_loc := public._location_by_path(r->>'location');
       perform public.save_equipment((r - 'id' - 'location' - 'linked_location_id') || jsonb_build_object('location_id', v_loc, '_source', '엑셀 일괄등록'));
       ok := ok + 1;
     exception when others then
@@ -2565,6 +2545,132 @@ begin
     end;
   end loop;
   return jsonb_build_object('rows', i, 'ok', ok, 'errors', errs);
+end $$;
+
+-- ---------- 장비 실사 ------------------------------------------------
+-- 수량을 세지 않고 "그 자리에 있는지"를 확인한다. 결과는 기록으로 남고(수정·삭제 불가),
+-- 못 찾은 장비에는 "소재 확인 필요" 표시(equipment.check_needed)가 붙는다. 다시 확인되거나 이동·반입하면 표시가 풀린다.
+alter table public.equipment add column if not exists check_needed boolean not null default false;
+alter table public.equipment add column if not exists check_note text not null default '';
+
+create table if not exists public.equipment_counts (
+  id              bigint generated always as identity primary key,
+  created_at      timestamptz not null default now(),
+  user_id         uuid references public.profiles(id),
+  location_id     bigint references public.locations(id),   -- null = "위치 미지정" 장비를 대상으로 한 실사
+  location_label  text not null default '',                 -- 그때의 위치 이름
+  note            text not null default '',
+  token           text unique                               -- 같은 실사를 두 번 보내도 한 번만 반영
+);
+alter table public.equipment_counts enable row level security;
+create table if not exists public.equipment_count_items (
+  id            bigint generated always as identity primary key,
+  count_id      bigint not null references public.equipment_counts(id),
+  equipment_id  bigint not null references public.equipment(id),
+  code          text not null default '',
+  name          text not null default '',
+  result        text not null check (result in ('확인','못 찾음','자리 비움','다른 위치에서 발견')),
+  place         text not null default '',     -- 실사 전 장부의 위치
+  note          text not null default ''
+);
+create index if not exists equipment_count_items_count_idx on public.equipment_count_items (count_id);
+alter table public.equipment_count_items enable row level security;
+drop trigger if exists equipment_counts_immutable on public.equipment_counts;
+create trigger equipment_counts_immutable before update or delete on public.equipment_counts
+  for each row execute function public._equipment_event_immutable();
+drop trigger if exists equipment_count_items_immutable on public.equipment_count_items;
+create trigger equipment_count_items_immutable before update or delete on public.equipment_count_items
+  for each row execute function public._equipment_event_immutable();
+
+-- p: { location_id (없으면 위치 미지정 장비 대상), note, token,
+--      items:  [{ equipment_id, result: 'found' | 'missing' | 'away', note }]   그 자리에 있어야 할 장비
+--      extras: [{ equipment_id, move: true|false, note }] }                     다른 위치로 되어 있는데 여기서 발견된 장비
+create or replace function public.submit_equipment_count(p jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare v_id bigint; v_loc bigint := public._equipment_location(nullif(p->>'location_id', '')::bigint); it jsonb; e public.equipment;
+  v_result text; v_note text; v_label text; v_token text := nullif(p->>'token', '');
+begin
+  perform public._me();
+  if v_token is not null then
+    select id into v_id from public.equipment_counts where token = v_token;
+    if v_id is not null then return v_id; end if;   -- 이미 반영한 실사 (두 번 눌렀거나 다시 보냄)
+  end if;
+  if jsonb_array_length(coalesce(p->'items', '[]')) + jsonb_array_length(coalesce(p->'extras', '[]')) = 0 then
+    raise exception '확인한 장비가 없습니다.';
+  end if;
+  v_label := coalesce(public.location_path(v_loc), '위치 미지정');
+  insert into public.equipment_counts(user_id, location_id, location_label, note, token)
+  values (auth.uid(), v_loc, v_label, trim(coalesce(p->>'note', '')), v_token) returning id into v_id;
+
+  for it in select * from jsonb_array_elements(coalesce(p->'items', '[]')) loop
+    select * into e from public.equipment where id = (it->>'equipment_id')::bigint for update;
+    if e.id is null then raise exception '장비를 찾을 수 없습니다 (id %).', it->>'equipment_id'; end if;
+    v_note := trim(coalesce(it->>'note', ''));
+    v_result := case it->>'result' when 'found' then '확인' when 'missing' then '못 찾음' when 'away' then '자리 비움' end;
+    if v_result is null then raise exception '실사 결과가 올바르지 않습니다: %', it->>'result'; end if;
+    if e.status = '폐기' then raise exception '폐기된 장비는 실사 대상이 아닙니다: % (%)', e.name, e.code; end if;
+    insert into public.equipment_count_items(count_id, equipment_id, code, name, result, place, note)
+    values (v_id, e.id, e.code, e.name, v_result, public._equipment_place(e.location_id, e.place_note), v_note);
+    if v_result = '확인' then
+      if e.check_needed then
+        update public.equipment set check_needed = false, check_note = '' where id = e.id;
+        perform public._equipment_event(e.id, '소재 확인', '', '', '장비 실사에서 확인 (' || v_label || ')');
+      end if;
+    elsif v_result = '못 찾음' then
+      if not e.check_needed or e.check_note <> v_note then
+        update public.equipment set check_needed = true, check_note = v_note where id = e.id;
+        if not e.check_needed then
+          perform public._equipment_event(e.id, '소재 확인 필요', '', '', concat_ws(' · ', '장비 실사에서 찾지 못함 (' || v_label || ')', nullif(v_note, '')));
+        end if;
+      end if;
+    end if;   -- '자리 비움'(반출 · 수리 중)은 기록만 남김
+  end loop;
+
+  for it in select * from jsonb_array_elements(coalesce(p->'extras', '[]')) loop
+    select * into e from public.equipment where id = (it->>'equipment_id')::bigint for update;
+    if e.id is null then raise exception '장비를 찾을 수 없습니다 (id %).', it->>'equipment_id'; end if;
+    if e.status = '폐기' then raise exception '폐기된 장비입니다: % (%). 관리자가 폐기 취소한 뒤 다시 확인하세요.', e.name, e.code; end if;
+    v_note := trim(coalesce(it->>'note', ''));
+    insert into public.equipment_count_items(count_id, equipment_id, code, name, result, place, note)
+    values (v_id, e.id, e.code, e.name, '다른 위치에서 발견', public._equipment_place(e.location_id, e.place_note), v_note);
+    -- 이 위치로 옮기기: 제자리이고 보관위치 연동이 아닌 장비만 (반출·수리 중이면 기록만 남기고 사람이 반입 처리)
+    if coalesce((it->>'move')::boolean, false) and v_loc is not null and e.whereabouts = '제자리' and e.linked_location_id is null
+       and e.location_id is distinct from v_loc then
+      update public.equipment set location_id = v_loc, place_note = '', check_needed = false, check_note = '' where id = e.id;
+      perform public._equipment_event(e.id, '이동', public._equipment_place(e.location_id, e.place_note), public._equipment_place(v_loc, ''), '장비 실사에서 발견되어 옮김');
+    elsif e.check_needed then
+      update public.equipment set check_needed = false, check_note = '' where id = e.id;
+      perform public._equipment_event(e.id, '소재 확인', '', '', '장비 실사에서 발견 (' || v_label || ')');
+    end if;
+  end loop;
+
+  return v_id;
+end $$;
+
+create or replace function public.list_equipment_counts(p_limit int default 200) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public._me();
+  return coalesce((
+    select jsonb_agg(x order by (x->>'id')::bigint desc) from (
+      select jsonb_build_object('id', c.id, 'created_at', c.created_at, 'location_id', c.location_id, 'location', c.location_label, 'note', c.note,
+               'found', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '확인'), 'missing', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '못 찾음'), 'away', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '자리 비움'), 'extra', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '다른 위치에서 발견'),
+               'user_name', (select name from public.profiles where id = c.user_id)) as x
+      from public.equipment_counts c order by c.id desc limit greatest(1, least(coalesce(p_limit, 200), 100000))
+    ) q), '[]');
+end $$;
+
+create or replace function public.get_equipment_count(p_id bigint) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public._me();
+  return (select jsonb_build_object('id', c.id, 'created_at', c.created_at, 'location', c.location_label, 'note', c.note,
+            'found', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '확인'), 'missing', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '못 찾음'), 'away', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '자리 비움'), 'extra', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '다른 위치에서 발견'),
+            'user_name', (select name from public.profiles where id = c.user_id),
+            'items', coalesce((select jsonb_agg(jsonb_build_object('equipment_id', i.equipment_id, 'code', i.code, 'name', i.name, 'result', i.result, 'place', i.place, 'note', i.note)
+                                order by case i.result when '못 찾음' then 1 when '다른 위치에서 발견' then 2 when '자리 비움' then 3 else 4 end, i.name, i.code)
+                               from public.equipment_count_items i where i.count_id = c.id), '[]'))
+          from public.equipment_counts c where c.id = p_id);
 end $$;
 
 -- ---------- 자동 유지(keep-alive) ---------------------------------
@@ -2601,7 +2707,8 @@ declare f regprocedure;
     'list_users','update_user','reset_user_password','set_setting',
     'merge_candidates','mark_not_same','merge_products','unmerge_products','list_merges',
     -- 장비 (등록·정보 수정·폐기·엑셀은 함수 안에서 관리자 검사)
-    'list_equipment','find_equipment','list_equipment_events','equipment_action','save_equipment','import_equipment'];
+    'list_equipment','find_equipment','list_equipment_events','equipment_action','save_equipment','import_equipment',
+    'submit_equipment_count','list_equipment_counts','get_equipment_count'];
 begin
   for f in select p.oid::regprocedure from pg_proc p
            where p.pronamespace = 'public'::regnamespace and p.proname = any(api) loop

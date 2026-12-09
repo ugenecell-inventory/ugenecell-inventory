@@ -1,12 +1,10 @@
 // 관리: 사용자 승인/권한, 보관위치, 설정
-import { store, esc, $, $$, fmtDateTime, fmtQty, modal, toast, confirmBox, locationTree, locationOptions, isEquipmentLocation, descendantIds, refreshBootstrap, refreshAlertBadge, isAutoCat, hashParam, LOCATION_KINDS, guessLocationKind, locationIcon } from '../ui.js';
+import { store, esc, $, $$, fmtDateTime, fmtQty, modal, toast, confirmBox, locationTree, locationOptions, descendantIds, refreshBootstrap, refreshAlertBadge, isAutoCat, hashParam, LOCATION_KINDS, guessLocationKind, locationIcon } from '../ui.js';
 import { attachProductPicker } from '../picker.js';
 import { displayId } from '../login-id.js';
 import { CONFIG } from '../config.js';
 import { isDemo } from '../backend.js';
 import { APP_VERSION, SCHEMA_VERSION } from '../version.js';
-
-const EQ_LOC_SCHEMA = 8;   // 장비 전용 위치(locations.scope)가 들어간 DB 버전
 
 let tab = 'users';
 
@@ -14,17 +12,17 @@ export async function render(root) {
   if (store.me.role !== 'admin') { root.innerHTML = '<p class="muted">관리자만 볼 수 있습니다.</p>'; return; }
   root.innerHTML = `
     <div class="tabs">
-      <button data-tab="users">사용자</button><button data-tab="locations">보관위치</button><button data-tab="eqloc">장비 위치</button><button data-tab="categories">분류</button><button data-tab="merge">제품 정리</button><button data-tab="settings">설정</button><button data-tab="system">시스템</button>
+      <button data-tab="users">사용자</button><button data-tab="locations">보관위치</button><button data-tab="categories">분류</button><button data-tab="merge">제품 정리</button><button data-tab="settings">설정</button><button data-tab="system">시스템</button>
     </div>
     <section class="card" id="adm"></section>`;
   const show = async (t) => {
     tab = t;
     $$('.tabs button').forEach((b) => b.classList.toggle('sel', b.dataset.tab === t));
-    await ({ users, locations, eqloc: (el) => locations(el, true), categories, merge, settings, system })[t]($('#adm'));
+    await ({ users, locations, categories, merge, settings, system })[t]($('#adm'));
   };
   $('.tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); });
   const want = new URLSearchParams(location.hash.split('?')[1] || '').get('tab');   // #/admin?tab=system (DB 갱신 알림에서 옴)
-  if (['users', 'locations', 'eqloc', 'categories', 'merge', 'settings', 'system'].includes(want)) tab = want;
+  if (['users', 'locations', 'categories', 'merge', 'settings', 'system'].includes(want)) tab = want;
   await show(tab);
 }
 
@@ -78,34 +76,12 @@ async function users(el) {
   });
 }
 
-// eq = true: "장비 위치" 탭. 장비 전용 위치(재고 화면에 나오지 않고 재고를 둘 수 없음)만 관리한다.
-//   장비 전용 위치가 보통 보관위치 아래에 있으면 그 상위 위치는 어디 아래인지 보여 주는 용도로만 표시(여기서 고치지 않음).
-async function locations(el, eq = false) {
+async function locations(el) {
   await refreshBootstrap();
-  if (eq && (store.schemaVersion ?? 0) < EQ_LOC_SCHEMA) {
-    el.innerHTML = `<h3>장비 위치</h3><p class="hint">장비 전용 위치는 DB 버전 ${EQ_LOC_SCHEMA} 부터 쓸 수 있습니다 (지금 ${store.schemaVersion ?? 0}). <a href="#/admin?tab=system">시스템</a> 탭에서 DB 를 갱신하세요.</p>`;
-    return;
-  }
-  const tree = locationTree(true, eq ? 'equipment' : 'stock');
-  const mine = (l) => !eq || isEquipmentLocation(l);   // 이 탭에서 고칠 수 있는 줄
+  const tree = locationTree(true);
   // 같은 상위 위치 아래의 형제들 (화면에 보이는 순서)
-  const siblings = (l) => tree.filter((x) => (x.parent_id ?? null) === (l.parent_id ?? null) && mine(x) === mine(l));
-  el.innerHTML = eq ? `
-    <div class="row-between"><h3>장비 위치</h3><button class="btn primary" data-add="">+ 최상위 장비 위치 추가</button></div>
-    <p class="hint"><b>장비만 두는 자리</b>(실험대, 장비실, 장비 선반 등)를 여기서 만듭니다. 장비 전용 위치는 <b>재고 현황 · 입고 · 실사의 위치 목록에 나오지 않고</b> 재고를 둘 수 없습니다.
-      장비는 여기서 만든 위치와 <a href="javascript:void 0" data-go-tab="locations">보관위치</a> 탭의 위치 어디에나 둘 수 있으므로, 시약과 장비가 함께 있는 곳은 따로 만들지 않아도 됩니다.
-      기존 방 아래에 만들려면 추가할 때 <b>상위 위치</b>에서 그 방을 고르세요(회색 줄은 그 상위 위치이며 보관위치 탭에서 고칩니다).
-      이미 만든 보관위치를 장비 전용으로 바꾸려면 보관위치 탭 → 수정 → <b>용도</b>를 바꿉니다(재고가 없어야 함).</p>
-    <ul class="loc-admin">${tree.map((l) => `
-      <li style="padding-left:${l.depth * 22}px" class="${l.active ? '' : 'inactive'} ${mine(l) ? '' : 'loc-context'}" data-id="${l.id}" title="${esc(l.path)}${l.note ? '\n' + esc(l.note) : ''}">
-        <span class="grow">${l.depth ? '└ ' : ''}${locationIcon(l.id, { slot: true })}<b>${esc(l.name)}</b> ${l.kind ? `<span class="muted small">${esc(l.kind)}</span>` : ''} ${l.note ? `<span class="muted small">${esc(l.note)}</span>` : ''} ${mine(l) ? '' : '<span class="muted small">(보관위치)</span>'} ${l.active ? '' : '<span class="badge gray">숨김</span>'}</span>
-        ${mine(l) ? `<span class="order-btns">
-          <button class="btn sm icon" data-up="${l.id}" title="위로" aria-label="위로" ${siblings(l)[0].id === l.id ? 'disabled' : ''}>↑</button>
-          <button class="btn sm icon" data-down="${l.id}" title="아래로" aria-label="아래로" ${siblings(l).at(-1).id === l.id ? 'disabled' : ''}>↓</button>
-        </span>` : ''}
-        ${l.active ? `<button class="btn sm" data-add="${l.id}">+ 하위 장비 위치</button>` : ''}
-        ${!mine(l) ? '' : `<button class="btn sm" data-edit="${l.id}">수정</button>${l.active ? `<button class="btn sm danger-outline" data-del="${l.id}">삭제</button>` : `<button class="btn sm" data-restore="${l.id}">복원</button>`}`}
-      </li>`).join('') || '<li class="muted">장비 전용 위치가 없습니다. 위의 버튼으로 추가하세요. (없어도 장비는 보관위치 탭의 위치에 둘 수 있습니다)</li>'}</ul>` : `
+  const siblings = (l) => tree.filter((x) => (x.parent_id ?? null) === (l.parent_id ?? null));
+  el.innerHTML = `
     <div class="row-between"><h3>보관위치</h3><button class="btn primary" data-add="">+ 최상위 위치 추가</button></div>
     <p class="hint">예: 냉동고 -20℃ > 2칸 > 박스 A 처럼 계층으로 만들 수 있습니다. <b>종류</b>(냉장고 · 서랍장 · 스토리지박스 등)를 정하면 아이콘으로 표시됩니다. ↑ ↓ 로 같은 단계 안의 순서를 바꿀 수 있습니다(재고 화면에도 이 순서로 표시). <b>⠿ 를 잡고 끌어서</b> 다른 줄의 <b>가운데</b>에 놓으면 그 하위로, 줄의 <b>위·아래 가장자리</b>(파란 선)에 놓으면 그 앞·뒤 순서로, 맨 위 칸에 놓으면 최상위로 옮겨집니다(하위 위치·재고도 함께, PC). 휴대폰에서는 수정 → 상위 위치를 바꾸세요. 재고가 남은 위치는 삭제할 수 없고, 기록이 있는 위치는 숨김 처리됩니다.</p>
     <div class="loc-root-drop" data-drop-root>⠿ 로 끌어 여기에 놓으면 <b>최상위</b>로 옮깁니다</div>
@@ -124,10 +100,7 @@ async function locations(el, eq = false) {
 
   const form = (l = {}) => `
     <label>이름 *<input name="name" required value="${esc(l.name || '')}" placeholder="예: 냉동고 -20℃, 2칸, 박스 A"></label>
-    <label>상위 위치<select name="parent_id">${locationOptions(l.parent_id ?? '', { blank: '(최상위)', scope: eq ? 'all' : 'stock' })}</select></label>
-    ${(store.schemaVersion ?? 0) >= EQ_LOC_SCHEMA ? `<label><span>용도 <small class="muted">(장비 전용은 재고 화면에 나오지 않고 재고를 둘 수 없음 · 하위 위치도 함께 바뀜)</small></span><select name="scope">
-      <option value="stock" ${(l.scope ?? (eq ? 'equipment' : 'stock')) === 'stock' ? 'selected' : ''}>재고 · 장비 함께 (보관위치)</option>
-      <option value="equipment" ${(l.scope ?? (eq ? 'equipment' : 'stock')) === 'equipment' ? 'selected' : ''}>장비 전용 (장비 위치)</option></select></label>` : ''}
+    <label>상위 위치<select name="parent_id">${locationOptions(l.parent_id ?? '', { blank: '(최상위)' })}</select></label>
     <label><span>종류 <small class="muted">(아이콘 표시 · 이름으로 미리 골라 줍니다)</small></span><select name="kind"><option value="">없음 (상위 위치를 따름)</option>${LOCATION_KINDS.map(([k]) => `<option ${k === (l.kind ?? '') ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>
     <div class="grid2">
       <label>정렬 순서<input name="sort_order" type="number" value="${l.sort_order ?? 0}"></label>
@@ -164,8 +137,8 @@ async function locations(el, eq = false) {
         done = true;
       } else if (b.dataset.add !== undefined) {
         const parent = b.dataset.add ? Number(b.dataset.add) : null;
-        const sib = tree.filter((x) => (x.parent_id ?? null) === parent && mine(x));
-        done = await save(eq ? '장비 위치 추가' : '위치 추가', { parent_id: parent, sort_order: sib.length ? Math.max(...sib.map((x) => x.sort_order)) + 10 : 10 });
+        const sib = tree.filter((x) => (x.parent_id ?? null) === parent);
+        done = await save('위치 추가', { parent_id: parent, sort_order: sib.length ? Math.max(...sib.map((x) => x.sort_order)) + 10 : 10 });
       }
       else if (b.dataset.edit) done = await save('위치 수정', byId(b.dataset.edit));
       else if (b.dataset.restore) done = await store.api.rpc('save_location', { p: { ...byId(b.dataset.restore), active: true } });
@@ -178,10 +151,8 @@ async function locations(el, eq = false) {
         }
       }
     } catch (err) { toast(err.message, 'error'); }
-    if (done !== undefined) locations(el, eq);
+    if (done !== undefined) locations(el);
   };
-  el.querySelector('[data-go-tab]')?.addEventListener('click', (e) => document.querySelector(`.tabs [data-tab=${e.target.dataset.goTab}]`)?.click());
-  if (eq) { el.ondragstart = el.ondragend = el.ondragover = el.ondragleave = el.ondrop = null; return; }   // 장비 위치 탭은 끌어 옮기기 없음 (상위 위치는 수정에서 바꿈)
 
   // 끌어다 놓기: 줄의 위쪽 가장자리 = 그 위에, 아래쪽 가장자리 = 그 아래에(같은 단계), 가운데 = 그 위치의 하위로
   // 맨 위 칸 = 최상위 맨 끝. 하위 위치·재고는 함께 옮겨짐
@@ -255,7 +226,7 @@ async function locations(el, eq = false) {
       }
       if (from !== to) toast('옮겼습니다.');
     } catch (err) { toast(err.message, 'error'); }
-    locations(el, eq);
+    locations(el);
   };
 }
 
