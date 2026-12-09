@@ -552,6 +552,8 @@ label.unit-rel select { height: 30px; padding: 0 6px; }
 .eq-chip:hover { background: var(--hover); } .eq-chip.red { border-color: var(--red); color: var(--red); }
 .eq-actions { flex-wrap: wrap; margin: 12px 0 4px; }
 .eq-x-head { margin-top: 22px; }
+.eq-main td.eq-grip { width: 28px; text-align: right; } .eq-main .stock-title { margin-bottom: 4px; }
+@media (max-width: 640px) { .eq-main td.eq-grip { display: none; } }
 .export-list label.eq-x-file { cursor: pointer; font-weight: 400; }
 .loc-node .cnt-eq { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-size: 11px; }
 

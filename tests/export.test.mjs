@@ -427,6 +427,13 @@ test('장비 엑셀: 양식(장비명만 필수, 드롭다운, 맑은 고딕) ·
   assert.deepEqual(eq.groupEquipment(eq.filterEquipment(all, {}), 'model').map((g) => [g.label, g.sub, g.items.length]), [['피펫 P200', 'P200 · Gilson', 2]]);
   assert.deepEqual(eq.groupEquipment(eq.filterEquipment(all, {}), 'location').map((g) => g.label), ['상온 선반', '위치 미지정']);
   assert.deepEqual([...eq.equipmentByLocation(all)], [[shelf, 1]]);
+  // 끌어다 놓아 이동: 못 옮기는 장비는 이유를 알려 줌 (DB 와 같은 조건)
+  const by = (code) => all.find((e) => e.code === code);
+  assert.equal(eq.moveBlocked(by('EQ-0002')), '');
+  assert.match(eq.moveBlocked(by('EQ-0001')), /반출 중인 장비입니다. 먼저 반입/);
+  assert.match(eq.moveBlocked(by('VX-1')), /폐기된 장비/);
+  assert.match(eq.moveBlocked({ status: '정상', whereabouts: '수리 의뢰 중' }), /먼저 수리 완료/);
+  assert.match(eq.moveBlocked({ status: '정상', whereabouts: '제자리', linked_location_id: 3 }), /보관위치와 연동/);
   const acts = (code, admin) => eq.availableActions(all.find((e) => e.code === code), admin).map(([k]) => k);
   assert.deepEqual(acts('EQ-0001', false), ['in'], '반출 중에는 반입만');
   assert.deepEqual(acts('EQ-0002', false), ['move', 'out', 'repair_out', 'status']);

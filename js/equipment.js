@@ -57,10 +57,17 @@ export function equipmentCounts(list) {
     overdue: live.filter((e) => e.overdue).length, noLoc: live.filter((e) => !e.location_id).length, broken: live.filter((e) => e.status !== '정상').length };
 }
 // 보관위치별 장비 대수 (폐기 제외). 재고 현황의 위치 나무에서 씀
-export function equipmentByLocation(list) {
+export function equipmentByLocation(list, { disposed = false } = {}) {
   const m = new Map();
-  for (const e of list) if (e.status !== '폐기' && e.location_id) m.set(e.location_id, (m.get(e.location_id) || 0) + 1);
+  for (const e of list) if ((disposed || e.status !== '폐기') && e.location_id) m.set(e.location_id, (m.get(e.location_id) || 0) + 1);
   return m;
+}
+// 이동할 수 없는 장비면 그 이유 (이동할 수 있으면 ''). DB 의 equipment_action('move') 와 같은 조건
+export function moveBlocked(e) {
+  if (e.status === '폐기') return '폐기된 장비는 이동할 수 없습니다.';
+  if (e.whereabouts !== '제자리') return `${e.whereabouts}인 장비입니다. 먼저 ${e.whereabouts === '반출 중' ? '반입' : '수리 완료'} 처리하세요.`;
+  if (e.linked_location_id) return '보관위치와 연동된 장비입니다. 위치는 관리 > 보관위치에서 그 보관위치를 옮기세요.';
+  return '';
 }
 
 // 메뉴의 장비 배지: 반입 예정일이 지난 장비 수
@@ -134,8 +141,8 @@ const noteField = (label = '메모', ph = '') => `<label><span>${label} <small c
 const dueField = '<label><span>반입 예정일 <small class="muted">(선택 · 지나면 장비 메뉴에 표시)</small></span><input name="due" type="date"></label>';
 
 export const EQ_ACTIONS = {
-  move: (e) => modal({ title: '장비 이동', submitLabel: '이동',
-    body: `${head(e)}${placeFields(e)}${noteField('사유')}`,
+  move: (e, to) => modal({ title: '장비 이동', submitLabel: '이동',
+    body: `${head(e)}${placeFields(to === undefined ? e : { location_id: to, place_note: '' })}${noteField('사유')}`,
     onSubmit: (f, d) => act(e, 'move', { location_id: d.location_id || null, place_note: d.place_note, note: d.note }) }),
   out: (e) => modal({ title: '장비 반출', submitLabel: '반출',
     body: `${head(e)}<label>반출처 * <input name="to" required maxlength="200" placeholder="어디로, 누구에게 (예: 2층 분석실 김OO)"></label>${dueField}${noteField('사유')}`,
@@ -168,7 +175,7 @@ export function availableActions(e, admin = isAdmin()) {
   if (e.status === '폐기') { if (admin) a.push(['restore', '폐기 취소']); }
   else if (e.whereabouts === '반출 중') a.push(['in', '반입']);
   else if (e.whereabouts === '수리 의뢰 중') a.push(['repair_in', '수리 완료']);
-  else { if (!e.linked_location_id) a.push(['move', '이동']); a.push(['out', '반출'], ['repair_out', '수리 의뢰'], ['status', '상태 변경']); }
+  else { if (!moveBlocked(e)) a.push(['move', '이동']); a.push(['out', '반출'], ['repair_out', '수리 의뢰'], ['status', '상태 변경']); }
   if (admin) { a.push(['edit', '정보 수정']); if (e.status !== '폐기') a.push(['dispose', '폐기']); }
   return a;
 }
