@@ -83,7 +83,7 @@ async function start(root) {
           <div class="muted small">${fmtDateTime(draft.started_at)} 시작 · 표시 ${Object.values(draft.marks).filter((m) => m.r).length}대${Object.keys(draft.extras).length ? ` · 다른 위치에서 발견 ${Object.keys(draft.extras).length}` : ''} · 이 기기에 저장됨</div></div>
         <div class="row"><button class="btn primary" id="ec-resume">이어서 하기</button><button class="btn" id="ec-discard">버리기</button></div></div></div>` : ''}
     <section class="card">
-      <h3>${icon('qr', 16)} 장비 실사할 위치 고르기</h3>
+      <h3>${icon('qrScan', 16)} 장비 실사할 위치 고르기</h3>
       <p class="hint">위치를 고르면 그 위치(하위 위치 포함)에 있어야 할 장비 목록이 나옵니다. QR 라벨을 찍거나 직접 눌러 <b>확인</b> 또는 <b>못 찾음</b>으로 표시합니다. 수량은 세지 않습니다.
         못 찾은 장비에는 <b>소재 확인 필요</b> 표시가 붙어 장비 메뉴에서 모아 볼 수 있습니다. 장비가 없는 위치는 목록에 나오지 않습니다.</p>
       <ul class="count-locs">
@@ -177,7 +177,7 @@ async function counting(root, d) {
       <div class="row-between"><div><div class="count-title"><b>장비 실사</b> · ${esc(targetLabel(d.target))}</div><div class="small" id="ec-prog"></div></div>
         <div class="row"><button class="btn" id="ec-exit" title="진행 상황은 이 기기에 저장됩니다">나가기</button></div></div>
       <div class="toolbar">
-        <button class="btn primary" id="ec-scan">${icon('qr', 18)} QR 연속 스캔</button>
+        <button class="btn primary" id="ec-scan">${icon('qrScan', 18)} QR 연속 스캔</button>
         <input id="ec-code" type="search" placeholder="코드를 직접 입력하거나 스캐너로 찍고 Enter" autocapitalize="characters" spellcheck="false">
         <button class="btn" id="ec-all" title="아직 표시하지 않은 장비를 모두 확인으로">남은 것 모두 확인</button>
       </div>

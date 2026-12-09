@@ -33,7 +33,7 @@ export async function render(root) {
         <div class="toolbar">
           <div class="seg view-seg">${[['list', '목록'], ['model', '모델별'], ['location', '위치별']].map(([v, label]) => `<label><input type="radio" name="eq-view" value="${v}" ${state.view === v ? 'checked' : ''}> ${label}</label>`).join('')}</div>
           <input id="eq-q" type="search" placeholder="장비명, 코드, 모델, 시리얼, 담당자, 위치 검색" value="${esc(state.q)}">
-          <button class="btn" id="eq-scan" title="장비의 QR 라벨을 찍어 바로 엽니다">${icon('qr', 18)}<span class="hide-sm">QR 스캔</span></button>
+          <button class="btn" id="eq-scan" title="장비의 QR 라벨을 찍어 바로 엽니다">${icon('qrScan', 18)} QR 스캔</button>
           <select id="eq-status">${options(EQ_STATUSES, state.status, '전체 상태')}</select>
           <select id="eq-where"><option value="">전체 소재</option>${EQ_WHERE.map((w) => `<option ${state.where === w ? 'selected' : ''}>${w}</option>`).join('')}<option value="overdue" ${state.where === 'overdue' ? 'selected' : ''}>반입 예정일 지남</option><option value="check" ${state.where === 'check' ? 'selected' : ''}>소재 확인 필요</option></select>
           <label class="check"><input type="checkbox" id="eq-disposed" ${state.disposed ? 'checked' : ''}> 폐기 포함</label>

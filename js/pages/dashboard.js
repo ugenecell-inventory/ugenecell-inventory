@@ -1,8 +1,8 @@
 // 대시보드
-import { store, categoryNames, esc, fmtQty, fmtDate, fmtDateTime, refreshAlertBadge, warnDays, isAutoCat } from '../ui.js';
+import { store, categoryNames, esc, fmtQty, fmtDate, fmtDateTime, refreshAlertBadge, warnDays, isAutoCat, toast } from '../ui.js';
 import { icon } from '../icons.js';
 import { openFefoIssue, scanAndIssue } from '../actions.js';
-import { equipmentReady, equipmentCounts } from '../equipment.js';
+import { equipmentReady, equipmentCounts, scanEquipment } from '../equipment.js';
 
 export const TYPE_COLOR = { 입고: 'green', 출고: 'blue', 이동: 'gray', 소분: 'purple', 상태변경: 'gray', 실사조정: 'orange', 폐기: 'red' };
 
@@ -52,6 +52,7 @@ export async function render(root) {
       <a class="btn primary" href="#/receive">${icon('inbound', 16)} 입고 등록</a>
       <button class="btn" id="q-scan">${icon('camera', 16)} 스캔 출고</button>
       <button class="btn" id="q-fefo">${icon('clock', 16)} FEFO 출고</button>
+      ${equipmentReady() ? `<button class="btn" id="q-eq" title="장비에 붙인 QR 라벨을 찍어 그 장비를 바로 엽니다 (이동 · 반출 · 반입)">${icon('qrScan', 16)} 장비 QR 스캔</button>` : ''}
       <a class="btn" href="#/stock">${icon('boxes', 16)} 재고 현황 · 출고 · 이동</a>
       <a class="btn" href="#/excel">${icon('sheet', 16)} 엑셀 일괄등록</a>
     </div>
@@ -82,4 +83,7 @@ export async function render(root) {
     </div>`;
   root.querySelector('#q-fefo').addEventListener('click', async () => { if (await openFefoIssue()) render(root); });
   root.querySelector('#q-scan').addEventListener('click', async () => { if (await scanAndIssue()) render(root); });
+  root.querySelector('#q-eq')?.addEventListener('click', async () => {
+    try { if (await scanEquipment()) render(root); } catch (err) { toast(err.message, 'error'); }
+  });
 }
