@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>주소를 찾을 수 없습니다 · UGENECELL 재고관리 시스템</title>
+<!--
+  GitHub Pages 가 "없는 주소"에 보여 주는 페이지 (이 저장소 주소 아래에서만 동작).
+  - 메뉴 이름을 # 없이 붙인 주소(예: /equipment)는 올바른 주소(/#/equipment)로 바로 넘김
+  - 그 밖의 주소는 안내와 함께 첫 화면으로 가는 버튼을 보여 줌
+  대문자가 섞였거나 저장소 이름이 빠진 주소는 GitHub 의 기본 404 가 떠서 이 페이지로 오지 않는다.
+  외부 파일을 쓰지 않는다(어느 경로에서 열려도 깨지지 않게).
+-->
+<style>
+  :root { color-scheme: light dark; --ink: #16212C; --muted: #5F6B77; --line: #E2E8EE; --bg: #F6F8FA; --card: #fff; --brand: #147FB3; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #E8EEF3; --muted: #9AA7B3; --line: #2B3742; --bg: #10171D; --card: #18222B; --brand: #4DB4E3; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--bg); color: var(--ink);
+    font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", sans-serif; line-height: 1.65; }
+  main { width: 100%; max-width: 520px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 28px 26px; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  p { margin: 10px 0; }
+  .muted { color: var(--muted); font-size: 13.5px; }
+  .addr { display: block; margin: 6px 0 0; padding: 9px 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; word-break: break-all; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; margin-top: 14px; padding: 0 20px; height: 44px; border-radius: 10px; background: var(--brand); color: #fff; font-weight: 700; text-decoration: none; }
+  ul { margin: 8px 0 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>주소를 찾을 수 없습니다</h1>
+  <p>열려고 한 주소가 재고관리 시스템의 주소와 조금 다릅니다. 아래 버튼으로 첫 화면을 여세요.</p>
+  <p class="muted">열려고 한 주소<span class="addr" id="asked"></span></p>
+  <p class="muted">올바른 주소<span class="addr" id="right"></span></p>
+  <a class="btn" id="go" href="./">재고관리 시스템 열기</a>
+  <p class="muted" style="margin-top:18px">이 화면이 자주 뜬다면</p>
+  <ul class="muted">
+    <li>즐겨찾기 · 홈 화면 바로가기가 예전 주소일 수 있습니다. 지우고 위의 올바른 주소로 다시 만드세요.</li>
+    <li>메신저로 받은 링크가 중간에 잘렸을 수 있습니다. 주소 전체를 다시 받아 보세요.</li>
+  </ul>
+</main>
+<script>
+(function () {
+  // 사이트의 기준 주소: https://<계정>.github.io/<저장소>/
+  var seg = location.pathname.split('/').filter(Boolean);
+  var base = location.origin + '/' + (seg[0] ? seg[0] + '/' : '');
+  var rest = seg.slice(1).join('/').replace(/\.html?$/i, '').toLowerCase();
+  var MENUS = ['dashboard', 'stock', 'receive', 'products', 'count', 'history', 'orders', 'equipment', 'alerts', 'excel', 'admin'];
+  var DOCS = ['guide', 'admin-guide', 'overview'];
+  var target = base;
+  if (MENUS.indexOf(rest) >= 0) target = base + '#/' + rest + location.search;   // /equipment → /#/equipment
+  else if (DOCS.indexOf(rest) >= 0) target = base + rest + '.html' + location.hash;
+  else if (rest === 'index') target = base + location.hash;
+  document.getElementById('asked').textContent = location.href;
+  document.getElementById('right').textContent = base;
+  document.getElementById('go').href = target;
+  // 메뉴 · 문서 이름을 알아본 경우에는 안내 없이 바로 넘김
+  if (target !== base || rest === 'index') location.replace(target);
+})();
+</script>
+</body>
+</html>

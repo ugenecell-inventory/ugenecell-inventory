@@ -55,6 +55,7 @@ index.html              진입점 (js/app.js 를 불러옴)
 guide.html              사용자용 사용 방법
 admin-guide.html        관리자용 상세 매뉴얼
 overview.html           구조 · 보안 모식도 (비개발자용)
+404.html                없는 주소로 들어왔을 때의 안내 (GitHub Pages 가 자동으로 보여 줌. /equipment 처럼 # 없이 메뉴 이름을 붙인 주소는 올바른 주소로 넘김)
 css/style.css           스타일 전부 (라이트/다크 자동)
 js/app.js               시작, 로그인 · 가입 · 비밀번호, 메뉴와 화면 전환, 버전 알림 띠
 js/backend.js           Supabase 연결 / 체험 모드(브라우저 안 PostgreSQL) 연결
@@ -223,6 +224,7 @@ equipment_counts └ equipment_count_items (장비 실사 기록, 불변)
 - **짧은 비밀번호**: 화면은 4자 이상을 받고 6자 미만이면 고정 문자를 붙여 보냅니다(`js/login-id.js`). 보안을 높이는 장치가 아닙니다.
 - **Supabase 무료 플랜**: 7일 동안 접속이 없으면 일시정지됩니다. `keepalive.yml` 이 3일마다 호출합니다. 정지되면 대시보드에서 Restore.
 - **공개 저장소의 예약 작업은 60일간 저장소 활동이 없으면 꺼집니다.** `keepalive.yml` 이 스스로 다시 켭니다.
+- **주소가 조금만 달라도 404 입니다.** GitHub Pages 는 대소문자를 구분하고, 저장소 이름(`/ugenecell-inventory/`)이 빠지면 찾지 못합니다. 이 저장소 주소 아래의 잘못된 경로는 `404.html` 이 안내하지만, 대문자가 섞였거나 저장소 이름이 빠진 주소는 GitHub 의 기본 404 가 떠서 손쓸 수 없습니다. "아이폰에서 404"라는 문의는 대부분 예전 주소의 즐겨찾기입니다.
 - **GitHub Pages 는 파일을 약 10분 캐시합니다.** 그래서 버전 띠와 "새 버전으로 새로고침"이 있습니다.
 - **백업 저장소는 SHA-256 형식**입니다. `actions/checkout` 이 동작하지 않아 작업 안에서 `git clone` 을 직접 합니다. 로컬에서 새로 만들 때는 `git init --object-format=sha256`.
 - **Windows**: git 이 줄바꿈을 바꿉니다(`core.autocrlf`). 버전 지문은 줄바꿈을 무시하고 계산하므로 문제없지만, 셸 스크립트는 LF 여야 합니다.
