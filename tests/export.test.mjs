@@ -382,7 +382,7 @@ test('장비 엑셀: 양식(장비명만 필수, 드롭다운, 맑은 고딕) ·
   assert.match(err(5), /제품 "마스터믹스"의 Cat#/);
   assert.match(err(6), /상태 "폐기"/); assert.match(err(6), /도입일 "어제"/); assert.match(err(6), /GTIN 자릿수/);
   assert.equal(err(7), ''); assert.match(chk[7].warn, /없는 보관위치/);
-  assert.equal(err(8), ''); assert.equal(chk[8].plan, '코드 자동 (EQ-…)'); assert.equal(chk[8].warn, '', '띄어쓰기가 달라도 같은 위치로 봄');
+  assert.equal(err(8), ''); assert.equal(chk[8].plan, '코드 자동 (다음 번호)'); assert.equal(chk[8].warn, '', '띄어쓰기가 달라도 같은 위치로 봄');
 
   // 오류 행 파일: 그대로 다시 올릴 수 있는 형식
   await x.downloadEquipmentErrors([{ r: { _row: 8, name: '상태', code: '', status: '폐기', acquired_on: 'INVALID:어제' }, message: err(6) }]);
@@ -497,4 +497,25 @@ test('장비 실사 화면의 판단: 대상 장비, 찍은 코드 분류, 보�
   const sheets = x.equipmentSheets(list, [], await t.rpc('list_equipment_counts'));
   const cs = sheets.find((sh) => sh.name === '장비 실사');
   assert.deepEqual([cs.rows[0].위치, cs.rows[0].확인, cs.rows[0]['못 찾음'], cs.rows[0]['자리 비움'], cs.rows[0]['다른 위치에서']], ['장비실', 1, 1, 1, 1]);
+});
+
+test('장비 코드 칸: 입력하는 동안 겹침 · 바코드 형식 · 제품 Cat# 를 알려 줌 (DB 와 같은 규칙), 자기 자신의 코드는 문제 아님', async () => {
+  const { codeProblem } = await import('../js/equipment.js');
+  const known = { equipment: [{ id: 1, code: 'UGC-0012', name: '원심분리기', location_path: '실험실' }, { id: 2, code: 'UGC-0013', name: '볼텍스', location_path: '' }],
+    products: [{ cat_no: 'MM1', name: '마스터믹스' }, { cat_no: '', name: 'Cat 없음' }] };
+  assert.equal(codeProblem('', known), '');
+  assert.equal(codeProblem('UGC-0014', known), '');
+  assert.match(codeProblem(' ugc-0012 ', known), /이미 장비 "원심분리기" \(실험실\)에 지정된 코드/);
+  assert.match(codeProblem('UGC-0013', known), /이미 장비 "볼텍스"에 지정된 코드/);
+  assert.equal(codeProblem('UGC-0012', { ...known, selfId: 1 }), '', '수정 중인 장비 자신의 코드');
+  assert.match(codeProblem('UGC-0013', { ...known, selfId: 1 }), /볼텍스/);
+  assert.match(codeProblem('mm1', known), /제품 "마스터믹스"의 Cat#/);
+  for (const c of ['12345678', '8801234567893', '(01)08801234567893']) assert.match(codeProblem(c, known), /바코드\(GTIN\) 형식/, c);
+  assert.equal(codeProblem('1234567', known), '');
+  assert.match(codeProblem('A'.repeat(65), known), /64자/);
+  // DB 도 같은 판단을 함
+  for (const c of ['UGC-0014', '12345678', 'mm1']) {
+    const dbOk = await t.rpc('save_equipment', { p: { name: '코드 검사', code: c } }).then(() => true, () => false);
+    assert.equal(dbOk, codeProblem(c, { equipment: await t.rpc('list_equipment').then((l) => l.filter((e) => e.name !== '코드 검사')), products: await t.rpc('list_products') }) === '', c);
+  }
 });

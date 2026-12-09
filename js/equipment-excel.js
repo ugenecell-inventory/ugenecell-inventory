@@ -76,7 +76,7 @@ export function checkEquipmentRows(rows, { existing = [], products = [], locatio
     if (r.gtin && ![8, 12, 13, 14].includes(String(r.gtin).replace(/\D/g, '').length)) errs.push('GTIN 자릿수가 맞지 않습니다 (모르면 비워 두세요)');
     if (r.location && !locSet.has(lc(r.location).replace(/\s*>\s*/g, '>'))) warns.push('없는 보관위치 → 새로 만듭니다');
     if (!r.location && !r.place_note) warns.push('위치 미지정');
-    return { r, errs, plan: code ? `코드 ${r.code}` : '코드 자동 (EQ-…)', warn: warns.join(' · ') };
+    return { r, errs, plan: code ? `코드 ${r.code}` : '코드 자동 (다음 번호)', warn: warns.join(' · ') };
   });
 }
 
@@ -107,7 +107,7 @@ export async function downloadEquipmentTemplate() {
   const cols = EQ_COLUMNS.map(([label, key, req, width]) => [headerText(label, req), key, width]);
   const ws = sheet(wb, '장비목록', cols, [
     { name: '(예시) 원심분리기', code: 'EQ-0001', model: '5424R', maker: 'Eppendorf', serial_no: '5404XX123456', location: locs[0] || '실험실', place_note: '창가 쪽 실험대', owner: '김OO', status: '정상', acquired_on: '2024-03-15', note: '이 줄은 지우고 쓰세요' },
-    { name: '(예시) 피펫 P200', code: '', model: 'P200', maker: 'Gilson', note: '코드를 비우면 자동으로 EQ-번호가 붙습니다' },
+    { name: '(예시) 피펫 P200', code: '', model: 'P200', maker: 'Gilson', note: '코드를 비우면 지금 쓰는 번호 다음 번호가 자동으로 붙습니다' },
   ], { required: [1] });
   textCols(ws, cols, ['code', 'serial_no', 'gtin']);
   const col = (k) => cols.findIndex(([, key]) => key === k) + 1;
@@ -120,7 +120,7 @@ export async function downloadEquipmentTemplate() {
     ['이 양식은', '장비 전용입니다. 시약 · 소모품은 엑셀 메뉴 왼쪽의 "엑셀 일괄등록" 양식을 쓰세요.'],
     ['한 줄 = 한 대', '같은 모델이 3대면 3줄로 적습니다. 수량 칸은 없습니다(대수는 사이트가 모델별 · 위치별로 세어 줍니다).'],
     ['장비명 (필수)', '예: 원심분리기, 피펫 P200. 이 칸만 채워도 등록됩니다.'],
-    ['코드', 'QR 라벨에 담을 값입니다. 이미 만든 라벨이 있으면 그 값을, 없으면 비워 두세요 → EQ-0001 부터 자동으로 붙습니다. 숫자만으로 된 8 · 12~14자리(제품 바코드 형식)와 제품의 Cat# 와 같은 값은 쓸 수 없습니다.'],
+    ['코드', 'QR 라벨에 담을 값입니다. 이미 만든 라벨이 있으면 그 값을, 없으면 비워 두세요 → 지금 쓰는 번호 체계의 다음 번호가 자동으로 붙습니다(예: UGC-0012 까지 있으면 UGC-0013, 0014 … 등록된 장비가 없으면 EQ-0001 부터). 숫자만으로 된 8 · 12~14자리(제품 바코드 형식)와 제품의 Cat# 와 같은 값은 쓸 수 없습니다.'],
     ['보관위치', '"보관위치" 시트의 경로를 그대로 적습니다(예: 실험실 > 선반 1). 없는 위치를 적으면 새로 만들어집니다. 모르면 비워 두세요(위치 미지정으로 등록, 나중에 채움).'],
     ['세부 위치', '보관위치로 표현하기 어려운 자리를 글로 적습니다. 예: 창가 쪽 실험대 왼편'],
     ['상태', `${EQ_USABLE.join(' / ')} 중 하나. 비우면 정상.`],

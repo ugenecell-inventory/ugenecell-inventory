@@ -564,7 +564,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 9 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 10 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -2307,12 +2307,31 @@ begin
   return c;
 end $$;
 
--- 코드를 비우고 등록하면 EQ-0001, EQ-0002 … 순으로 자동 지정
+-- 다음 장비 코드: 지금 쓰는 번호 체계를 이어 감.
+--   가장 최근에 등록한 "머리말 + 숫자" 코드(예: UGC-0012)의 머리말을 따르고, 그 머리말의 가장 큰 번호 + 1 (자릿수 유지 → UGC-0013).
+--   중간에 빈 번호는 채우지 않음. 그런 코드가 하나도 없으면 EQ-0001.
 create or replace function public._next_equipment_code() returns text
-language sql stable security definer set search_path = public as $$
-  select 'EQ-' || lpad((coalesce(max(substring(upper(code) from '^EQ-([0-9]{1,9})$')::bigint), 0) + 1)::text, 4, '0')
-  from public.equipment;
-$$;
+language plpgsql stable security definer set search_path = public as $$
+declare v_prefix text; v_width int; v_max numeric; v_next text;
+begin
+  select substring(code from '^(.*[^0-9])[0-9]{1,12}$'), length(substring(code from '([0-9]{1,12})$'))
+    into v_prefix, v_width
+  from public.equipment where code ~ '^.*[^0-9][0-9]{1,12}$' order by id desc limit 1;
+  if v_prefix is null then return 'EQ-0001'; end if;
+  select max(substring(code from '([0-9]{1,12})$')::numeric) into v_max
+  from public.equipment
+  where code ~ '^.*[^0-9][0-9]{1,12}$' and lower(substring(code from '^(.*[^0-9])[0-9]{1,12}$')) = lower(v_prefix);
+  v_next := (v_max + 1)::text;
+  return v_prefix || case when length(v_next) < v_width then lpad(v_next, v_width, '0') else v_next end;
+end $$;
+
+-- 새 장비 창에 미리 채워 줄 다음 코드 (추천일 뿐이고, 저장할 때 다시 검사함)
+create or replace function public.next_equipment_code() returns text
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public._me();
+  return public._next_equipment_code();
+end $$;
 
 create or replace function public._equipment_json(e public.equipment) returns jsonb
 language sql stable security definer set search_path = public as $$
@@ -2403,7 +2422,7 @@ begin
   end if;
 
   if (p->>'id') is null then
-    v_code := case when coalesce(trim(p->>'code'), '') = '' then public._next_equipment_code() else public._equipment_code(p->>'code', null) end;
+    v_code := public._equipment_code(coalesce(nullif(trim(p->>'code'), ''), public._next_equipment_code()), null);
     v_status := coalesce(nullif(trim(p->>'status'), ''), '정상');
     if v_status not in ('정상', '점검 필요', '고장') then
       raise exception '상태 "%" 은(는) 쓸 수 없습니다. (정상, 점검 필요, 고장)', v_status;
@@ -2708,7 +2727,7 @@ declare f regprocedure;
     'merge_candidates','mark_not_same','merge_products','unmerge_products','list_merges',
     -- 장비 (등록·정보 수정·폐기·엑셀은 함수 안에서 관리자 검사)
     'list_equipment','find_equipment','list_equipment_events','equipment_action','save_equipment','import_equipment',
-    'submit_equipment_count','list_equipment_counts','get_equipment_count'];
+    'submit_equipment_count','list_equipment_counts','get_equipment_count','next_equipment_code'];
 begin
   for f in select p.oid::regprocedure from pg_proc p
            where p.pronamespace = 'public'::regnamespace and p.proname = any(api) loop

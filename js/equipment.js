@@ -84,26 +84,60 @@ export async function refreshEquipmentBadge(list) {
 }
 
 // ---------- 등록 · 정보 수정 (관리자) ----------
+// 코드 칸에 넣은 값의 문제 (없으면 ''). DB 의 _equipment_code 와 같은 규칙: 저장을 누르기 전에, 입력하는 동안 미리 알려 주는 용도
+export function codeProblem(code, { equipment = [], products = [], selfId = null } = {}) {
+  const c = String(code ?? '').trim();
+  if (!c) return '';
+  if (c.length > 64) return '코드는 64자까지입니다.';
+  if (/^[0-9]{8}$|^[0-9]{12,14}$|^[(]?01[)]?[0-9]{14}/.test(c)) return '제품 바코드(GTIN) 형식이라 장비 코드로 쓸 수 없습니다. 글자를 섞은 값으로 정하세요.';
+  const lc = c.toLowerCase();
+  const p = products.find((x) => String(x.cat_no || '').toLowerCase() === lc);
+  if (p) return `제품 "${p.name}"의 Cat#와 같아 스캔할 때 구분되지 않습니다. 다른 값으로 정하세요.`;
+  const e = equipment.find((x) => x.id !== selfId && String(x.code).toLowerCase() === lc);
+  if (e) return `이미 장비 "${e.name}"${e.location_path ? ` (${e.location_path})` : ''}에 지정된 코드입니다.`;
+  return '';
+}
+
 const codeField = (value, { hint }) => `
   <label><span>코드 <small class="muted">(QR 라벨의 값)</small></span>
     <div class="row"><input name="code" value="${esc(value || '')}" maxlength="64" autocapitalize="characters" spellcheck="false" placeholder="${hint}">
-      <button type="button" class="btn icon-only" data-code-scan title="라벨의 QR 을 찍어 값 넣기">${icon('camera', 18)}</button></div></label>`;
-function bindCodeScan(root) {
+      <button type="button" class="btn icon-only" data-code-scan title="라벨의 QR 을 찍어 값 넣기">${icon('camera', 18)}</button></div>
+    <div class="code-hint small muted" data-code-hint aria-live="polite"></div></label>`;
+// 코드 칸: 새 장비면 다음 번호를 미리 채우고, 입력하는 동안 겹치는 코드인지 알려 줌. 돌려주는 함수는 지금 값의 문제('' = 없음)
+function bindCodeField(root, e) {
+  const input = root.querySelector('[name=code]'), hint = root.querySelector('[data-code-hint]');
+  let known = null, suggested = '';
+  const problem = () => (known ? codeProblem(input.value, { ...known, selfId: e.id ?? null }) : '');
+  const check = () => {
+    const v = input.value.trim(), msg = problem();
+    hint.textContent = msg || (!known ? '' : !v ? (e.id ? '' : '비워 두면 다음 번호가 자동으로 붙습니다.')
+      : v === suggested ? '다음 번호를 넣어 두었습니다 (지금 쓰는 번호 중 가장 큰 것 다음). 바꿔도 됩니다.'
+      : e.id && v.toLowerCase() === String(e.code).toLowerCase() ? '' : '사용할 수 있는 코드입니다.');
+    hint.className = `code-hint small ${msg ? 'low' : 'muted'}`;
+  };
+  input.addEventListener('input', check);
+  Promise.all([store.api.rpc('list_equipment'), store.api.rpc('list_products')])
+    .then(([equipment, products]) => { known = { equipment, products }; check(); }, () => {});   // 못 불러와도 저장할 때 DB 가 검사함
+  if (!e.id && !e.code) {
+    store.api.rpc('next_equipment_code').then((c) => { if (c && root.isConnected && !input.value.trim()) { suggested = c; input.value = c; check(); } }, () => {});   // 이전 DB 면 추천 없이 빈칸
+  }
   root.querySelector('[data-code-scan]')?.addEventListener('click', async () => {
     const raw = await scanEquipmentLabel(); if (!raw) return;
-    root.querySelector('[name=code]').value = raw;
+    input.value = raw; check();
     toast(`라벨 값 ${raw} 을(를) 넣었습니다.`);
   });
+  return problem;
 }
 
 export function openEquipmentForm(e = {}) {
   const away = e.id && e.whereabouts !== '제자리';
+  let codeIssue = () => '';
   return modal({
     title: e.id ? '장비 정보 수정' : '새 장비 등록', submitLabel: '저장', wide: true,
     body: `
       <div class="grid2">
         <label>장비명 *<input name="name" required value="${esc(e.name || '')}" placeholder="예: 원심분리기, 피펫 P200"></label>
-        ${codeField(e.code, { hint: e.id ? '' : '비워 두면 EQ-0001 처럼 자동' })}
+        ${codeField(e.code, { hint: e.id ? '' : '비워 두면 다음 번호 자동' })}
         <label>모델<input name="model" value="${esc(e.model || '')}"></label>
         <label>제조사<input name="maker" value="${esc(e.maker || '')}"></label>
         <label>시리얼 번호<input name="serial_no" value="${esc(e.serial_no || '')}"></label>
@@ -116,20 +150,24 @@ export function openEquipmentForm(e = {}) {
         <label><span>GTIN <small class="muted">(참고용 · 모르면 비워 둠)</small></span><input name="gtin" value="${esc(e.gtin || '')}" inputmode="numeric"></label>
       </div>
       <label>메모<input name="note" value="${esc(e.note || '')}" maxlength="500"></label>
-      <p class="hint">코드는 장비에 붙이는 QR 라벨에 담긴 값입니다. 라벨을 먼저 만들었으면 카메라 버튼으로 찍어 넣고, 아직 없으면 비워 두세요(자동 코드가 붙고, 그 값으로 라벨을 만들면 됩니다).
+      <p class="hint">코드는 장비에 붙이는 QR 라벨에 담긴 값입니다. 새 장비에는 <b>지금 쓰는 번호 다음 번호</b>가 미리 들어갑니다(예: UGC-0012 다음은 UGC-0013). 라벨을 먼저 만들었으면 카메라 버튼으로 찍어 넣으세요. 겹치는 코드는 입력하는 동안 바로 알려 줍니다.
         ${away ? `<br><b>${esc(e.whereabouts)}</b>인 장비라 위치는 반입(수리 완료) 처리할 때 정합니다.` : '보관위치와 연동하면 위치는 그 보관위치로 정해집니다.'}</p>`,
     onOpen: (dlg) => {
-      bindCodeScan(dlg);
+      codeIssue = bindCodeField(dlg, e);
       const loc = dlg.querySelector('[name=location_id]'), link = dlg.querySelector('[name=linked_location_id]');
       const sync = () => { if (!away) loc.disabled = !!link.value; };
       link.addEventListener('change', sync); sync();
     },
-    onSubmit: (f, d) => store.api.rpc('save_equipment', { p: {
+    onSubmit: (f, d) => {
+      const issue = codeIssue();
+      if (issue) throw new Error(`코드 "${d.code.trim()}": ${issue}`);
+      return store.api.rpc('save_equipment', { p: {
       ...(e.id ? { id: e.id } : { status: d.status }),
       code: d.code.trim(), name: d.name.trim(), model: d.model, maker: d.maker, serial_no: d.serial_no, owner: d.owner, gtin: d.gtin,
       // 꺼 둔 칸(연동 중 · 반출 중)은 폼이 값을 보내지 않으므로 기존 값을 그대로 보냄
       location_id: away ? e.location_id : d.location_id || null, linked_location_id: away ? e.linked_location_id : d.linked_location_id || null,
-      place_note: d.place_note, acquired_on: d.acquired_on, note: d.note } }),
+      place_note: d.place_note, acquired_on: d.acquired_on, note: d.note } });
+    },
   });
 }
 

@@ -552,6 +552,7 @@ label.unit-rel select { height: 30px; padding: 0 6px; }
 .eq-chip:hover { background: var(--hover); } .eq-chip.red { border-color: var(--red); color: var(--red); }
 .eq-actions { flex-wrap: wrap; margin: 12px 0 4px; }
 .eq-x-head { margin-top: 22px; }
+.code-hint { min-height: 1.4em; font-weight: 400; margin-top: 3px; } .code-hint.low { font-weight: 600; }
 .count-item .ec-note { margin-top: 6px; width: 100%; max-width: 420px; }
 #ec-extra h4 { margin: 18px 4px 8px; }
 .eq-main td.eq-grip { width: 28px; text-align: right; } .eq-main .stock-title { margin-bottom: 4px; }

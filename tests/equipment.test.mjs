@@ -17,10 +17,20 @@ test('장비 등록: 코드를 비우면 EQ-0001 부터 자동, 직접 정한 �
   assert.equal((await eq(t, c)).code, 'UGC-PCR-01', '앞뒤 빈칸은 다듬음');
   await rejects(t.rpc('save_equipment', { p: { name: '다른 것', code: 'ugc-pcr-01' } }), /이미 장비 "PCR \(UGC-PCR-01\)" 에 지정/);
   await rejects(t.rpc('save_equipment', { p: { name: '' } }), /장비명/);
-  // 직접 정한 EQ- 번호 다음부터 이어서 매김
-  await t.rpc('save_equipment', { p: { name: 'X', code: 'eq-0010' } });
+  // 가장 최근에 등록한 "머리말 + 숫자" 코드를 이어서 매김 (머리말 표기 · 자릿수 유지, 그 머리말의 가장 큰 번호 다음)
+  assert.equal(await t.rpc('next_equipment_code'), 'UGC-PCR-02');
+  await t.rpc('save_equipment', { p: { name: 'X', code: 'UGC-0012' } });
+  await t.rpc('save_equipment', { p: { name: 'X2', code: 'ugc-0007' } });   // 더 작은 번호를 나중에 넣어도 가장 큰 번호 다음
+  assert.equal(await t.rpc('next_equipment_code'), 'ugc-0013');
   const d = await t.rpc('save_equipment', { p: { name: 'Y' } });
-  assert.equal((await eq(t, d)).code, 'EQ-0011');
+  assert.equal((await eq(t, d)).code, 'ugc-0013', '코드를 비우고 저장하면 추천 번호와 같은 값');
+  await t.rpc('save_equipment', { p: { name: 'Z', code: 'UGC-9999' } });
+  assert.equal(await t.rpc('next_equipment_code'), 'UGC-10000', '자릿수를 넘으면 그대로 늘어남');
+  await t.rpc('save_equipment', { p: { name: 'W', code: '창고A' } });   // 숫자로 끝나지 않는 코드는 번호 체계에 영향 없음
+  assert.equal(await t.rpc('next_equipment_code'), 'UGC-10000');
+  await t.rpc('save_equipment', { p: { name: 'V', code: 'LAB1-EQ05' } });
+  assert.equal(await t.rpc('next_equipment_code'), 'LAB1-EQ06', '가장 최근 코드의 머리말을 따름');
+  t.as('pending'); await rejects(t.rpc('next_equipment_code'), /승인 대기/); t.as('admin');
   // 찍었을 때: 대소문자 무시하고 찾고, 없으면 null
   assert.equal((await t.rpc('find_equipment', { p_code: 'eq-0001 ' })).id, Number(a));
   assert.equal(await t.rpc('find_equipment', { p_code: 'NOPE' }), null);
