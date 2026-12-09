@@ -561,7 +561,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 6 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 7 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -1466,6 +1466,9 @@ begin
         if exists (select 1 from public.locations where parent_id = v_id and active) then
           raise exception '하위 위치가 있습니다. 하위 위치를 먼저 정리하세요.';
         end if;
+        if exists (select 1 from public.equipment where (location_id = v_id or linked_location_id = v_id) and status <> '폐기') then
+          raise exception '장비가 놓여 있거나 장비와 연동된 위치는 숨길 수 없습니다. 장비 메뉴에서 먼저 옮기거나 연동을 푸세요.';
+        end if;
       end if;
       o := jsonb_build_object('name', old.name, 'parent', coalesce(public.location_path(old.parent_id), '(최상위)'), 'note', old.note, 'active', old.active,
                               'kind', coalesce(nullif(old.kind, ''), '(없음)'));
@@ -1499,6 +1502,9 @@ begin
   end if;
   if exists (select 1 from public.locations where parent_id = p_id and active) then
     raise exception '하위 위치가 있습니다. 하위 위치를 먼저 정리하세요.';
+  end if;
+  if exists (select 1 from public.equipment where (location_id = p_id or linked_location_id = p_id) and status <> '폐기') then
+    raise exception '장비가 놓여 있거나 장비와 연동된 위치는 삭제할 수 없습니다. 장비 메뉴에서 먼저 옮기거나 연동을 푸세요.';
   end if;
   -- 한 번이라도 쓰인 위치(입출고·실사 기록, 하위 위치)는 기록 보존을 위해 숨김. 전혀 쓰이지 않은 위치만 완전히 삭제
   -- (예전에는 '추가' 변경 이력이 있다는 이유로 항상 숨김이 되어, 잘못 만든 위치도 지울 수 없고 같은 이름을 다시 쓸 수 없었음)
@@ -2221,6 +2227,314 @@ begin
     ) q), '[]');
 end $$;
 
+-- ---------- 장비 ----------------------------------------------------
+-- 재고와 따로 관리: 수량·Lot 없이 한 대가 한 줄. QR 라벨에 담긴 값이 곧 code (라벨은 외부 라벨기로 따로 만듦).
+-- 위치는 재고와 같은 보관위치를 쓰되 선택 사항(미지정 가능). 냉장고처럼 "장비가 곧 보관위치"면 linked_location_id 로 연동.
+-- 출고가 아니라 이동·반출·반입·수리·폐기로 관리하고, 그 이력(equipment_events)은 수정·삭제할 수 없음.
+create table if not exists public.equipment (
+  id                  bigint generated always as identity primary key,
+  code                text not null,                       -- QR 라벨의 값 (대소문자 무시하고 유일)
+  name                text not null,
+  model               text not null default '',
+  maker               text not null default '',
+  serial_no           text not null default '',
+  gtin                text not null default '',            -- 참고용 (식별에는 쓰지 않음)
+  location_id         bigint references public.locations(id),   -- null = 위치 미지정
+  place_note          text not null default '',            -- 세부 위치 (글로)
+  linked_location_id  bigint references public.locations(id),   -- 이 장비가 곧 이 보관위치 (냉장고 등)
+  owner               text not null default '',            -- 담당자
+  status              text not null default '정상' check (status in ('정상','점검 필요','고장','폐기')),
+  whereabouts         text not null default '제자리' check (whereabouts in ('제자리','반출 중','수리 의뢰 중')),
+  out_to              text not null default '',            -- 반출처 / 수리처
+  out_due             date,                                -- 반입 예정일
+  acquired_on         date,
+  note                text not null default '',
+  created_at          timestamptz not null default now(),
+  created_by          uuid references public.profiles(id)
+);
+create unique index if not exists equipment_code_key on public.equipment (lower(code));
+create unique index if not exists equipment_linked_key on public.equipment (linked_location_id) where linked_location_id is not null;
+create index if not exists equipment_location_idx on public.equipment (location_id);
+alter table public.equipment enable row level security;
+
+create table if not exists public.equipment_events (
+  id            bigint generated always as identity primary key,
+  created_at    timestamptz not null default now(),
+  user_id       uuid references public.profiles(id),
+  equipment_id  bigint not null references public.equipment(id),
+  type          text not null,                -- 등록 / 이동 / 반출 / 반입 / 수리 의뢰 / 수리 완료 / 상태 변경 / 폐기
+  from_path     text not null default '',     -- 그때의 위치 이름 (나중에 위치 이름이 바뀌어도 기록은 그대로)
+  to_path       text not null default '',
+  detail        text not null default ''
+);
+create index if not exists equipment_events_eq_idx on public.equipment_events (equipment_id, id desc);
+alter table public.equipment_events enable row level security;
+create or replace function public._equipment_event_immutable() returns trigger language plpgsql as $$
+begin
+  raise exception '장비 이력은 수정하거나 삭제할 수 없습니다.';
+end $$;
+drop trigger if exists equipment_events_immutable on public.equipment_events;
+create trigger equipment_events_immutable before update or delete on public.equipment_events
+  for each row execute function public._equipment_event_immutable();
+
+-- 화면(js/pages/equipment.js)의 목록과 같아야 함
+create or replace function public._equipment_statuses() returns text[] language sql immutable as $$
+  select array['정상','점검 필요','고장','폐기'];
+$$;
+
+-- 장비 코드 검사: 비어 있지 않고, 제품 바코드·Cat# 와 헷갈리지 않고, 다른 장비와 겹치지 않아야 함. 다듬은 값을 돌려줌
+create or replace function public._equipment_code(p_code text, p_self bigint) returns text
+language plpgsql stable security definer set search_path = public as $$
+declare c text := trim(coalesce(p_code, '')); v_other text;
+begin
+  if c = '' then raise exception '장비 코드(QR 라벨의 값)를 입력하세요.'; end if;
+  if length(c) > 64 then raise exception '장비 코드는 64자까지입니다.'; end if;
+  if c ~ '^[0-9]{8}$' or c ~ '^[0-9]{12,14}$' or c ~ '^\(?01\)?[0-9]{14}' then
+    raise exception '"%" 은(는) 제품 바코드(GTIN) 형식이라 장비 코드로 쓸 수 없습니다. 글자를 섞은 값(예: EQ-0001)으로 정하세요.', c;
+  end if;
+  select name into v_other from public.products where lower(cat_no) = lower(c) limit 1;
+  if v_other is not null then
+    raise exception '"%" 은(는) 제품 "%" 의 Cat# 와 같아 스캔할 때 구분되지 않습니다. 다른 값으로 정하세요.', c, v_other;
+  end if;
+  select name || ' (' || code || ')' into v_other from public.equipment where lower(code) = lower(c) and id is distinct from p_self;
+  if v_other is not null then
+    raise exception '코드 "%" 은(는) 이미 장비 "%" 에 지정되어 있습니다. 그 장비의 코드를 먼저 바꾸거나 다른 값을 쓰세요.', c, v_other;
+  end if;
+  return c;
+end $$;
+
+-- 코드를 비우고 등록하면 EQ-0001, EQ-0002 … 순으로 자동 지정
+create or replace function public._next_equipment_code() returns text
+language sql stable security definer set search_path = public as $$
+  select 'EQ-' || lpad((coalesce(max(substring(upper(code) from '^EQ-([0-9]{1,9})$')::bigint), 0) + 1)::text, 4, '0')
+  from public.equipment;
+$$;
+
+create or replace function public._equipment_json(e public.equipment) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select to_jsonb(e) || jsonb_build_object(
+    'location_path', coalesce(public.location_path(e.location_id), ''),
+    'linked_path', coalesce(public.location_path(e.linked_location_id), ''),
+    'overdue', e.whereabouts <> '제자리' and e.out_due is not null and e.out_due < public._today(),
+    'created_by_name', coalesce((select name from public.profiles where id = e.created_by), ''));
+$$;
+
+-- 위치 표시: 보관위치 경로 + 세부 위치. 둘 다 없으면 '(위치 미지정)'
+create or replace function public._equipment_place(p_location bigint, p_note text) returns text
+language sql stable security definer set search_path = public as $$
+  select coalesce(nullif(concat_ws(' · ', public.location_path(p_location), nullif(trim(coalesce(p_note, '')), '')), ''), '(위치 미지정)');
+$$;
+
+create or replace function public._equipment_event(p_id bigint, p_type text, p_from text, p_to text, p_detail text) returns void
+language sql security definer set search_path = public as $$
+  insert into public.equipment_events(user_id, equipment_id, type, from_path, to_path, detail)
+  values (auth.uid(), p_id, p_type, coalesce(p_from, ''), coalesce(p_to, ''), coalesce(p_detail, ''));
+$$;
+
+-- 쓸 수 있는 보관위치인지 (null 은 "미지정"이라 통과)
+create or replace function public._equipment_location(p_location bigint) returns bigint
+language plpgsql stable security definer set search_path = public as $$
+declare v_active boolean;
+begin
+  if p_location is null then return null; end if;
+  select active into v_active from public.locations where id = p_location;
+  if v_active is null then raise exception '보관위치를 찾을 수 없습니다.'; end if;
+  if not v_active then raise exception '숨긴 보관위치입니다. 다른 위치를 고르세요.'; end if;
+  return p_location;
+end $$;
+
+create or replace function public.list_equipment() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public._me();
+  return coalesce((select jsonb_agg(public._equipment_json(e) order by e.name, e.code) from public.equipment e), '[]');
+end $$;
+
+-- QR 을 찍었을 때: 그 값의 장비 (없으면 null)
+create or replace function public.find_equipment(p_code text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public._me();
+  return (select public._equipment_json(e) from public.equipment e where lower(e.code) = lower(trim(coalesce(p_code, ''))));
+end $$;
+
+create or replace function public.list_equipment_events(p_equipment bigint default null, p_limit int default 500) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public._me();
+  return coalesce((
+    select jsonb_agg(x order by (x->>'id')::bigint desc) from (
+      select jsonb_build_object('id', v.id, 'created_at', v.created_at, 'equipment_id', v.equipment_id, 'code', e.code, 'name', e.name,
+               'type', v.type, 'from_path', v.from_path, 'to_path', v.to_path, 'detail', v.detail,
+               'user_name', (select name from public.profiles where id = v.user_id)) as x
+      from public.equipment_events v join public.equipment e on e.id = v.equipment_id
+      where p_equipment is null or v.equipment_id = p_equipment
+      order by v.id desc
+      limit greatest(1, least(coalesce(p_limit, 500), 1000000))
+    ) q), '[]');
+end $$;
+
+-- 장비 등록 · 정보 수정 (관리자). 상태·반출은 equipment_action 으로만 바꿈 (등록할 때의 처음 상태만 여기서 받음)
+create or replace function public.save_equipment(p jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare v_id bigint; old public.equipment; o jsonb; n jsonb; v_detail text;
+  v_code text; v_gtin text := public._norm_gtin(p->>'gtin'); v_loc bigint; v_link bigint; v_date date; v_status text;
+  v_other text;
+begin
+  perform public._require_admin();
+  if coalesce(trim(p->>'name'), '') = '' then raise exception '장비명을 입력하세요.'; end if;
+  if v_gtin <> '' and length(regexp_replace(coalesce(p->>'gtin', ''), '[^0-9]', '', 'g')) not in (8, 12, 13, 14) then raise exception 'GTIN 형식이 올바르지 않습니다. (숫자 8 · 12 · 13 · 14자리, 모르면 비워 두세요)'; end if;
+  begin
+    v_date := nullif(trim(coalesce(p->>'acquired_on', '')), '')::date;
+  exception when others then raise exception '도입일 "%" 을(를) 날짜로 읽을 수 없습니다. (예: 2026-03-15)', p->>'acquired_on';
+  end;
+  v_loc := public._equipment_location(nullif(p->>'location_id', '')::bigint);
+  v_link := public._equipment_location(nullif(p->>'linked_location_id', '')::bigint);
+  if v_link is not null then
+    select name || ' (' || code || ')' into v_other from public.equipment where linked_location_id = v_link and id is distinct from nullif(p->>'id', '')::bigint;
+    if v_other is not null then
+      raise exception '보관위치 "%" 은(는) 이미 장비 "%" 와 연동되어 있습니다.', public.location_path(v_link), v_other;
+    end if;
+    v_loc := v_link;   -- 연동한 장비의 위치는 그 보관위치 자체
+  end if;
+
+  if (p->>'id') is null then
+    v_code := case when coalesce(trim(p->>'code'), '') = '' then public._next_equipment_code() else public._equipment_code(p->>'code', null) end;
+    v_status := coalesce(nullif(trim(p->>'status'), ''), '정상');
+    if v_status not in ('정상', '점검 필요', '고장') then
+      raise exception '상태 "%" 은(는) 쓸 수 없습니다. (정상, 점검 필요, 고장)', v_status;
+    end if;
+    insert into public.equipment(code, name, model, maker, serial_no, gtin, location_id, place_note, linked_location_id, owner, status, acquired_on, note, created_by)
+    values (v_code, trim(p->>'name'), trim(coalesce(p->>'model', '')), trim(coalesce(p->>'maker', '')), trim(coalesce(p->>'serial_no', '')), v_gtin,
+            v_loc, trim(coalesce(p->>'place_note', '')), v_link, trim(coalesce(p->>'owner', '')), v_status, v_date, coalesce(p->>'note', ''), auth.uid())
+    returning id into v_id;
+    perform public._audit('장비', v_id::text, trim(p->>'name') || ' (' || v_code || ')', '등록', '');
+    perform public._equipment_event(v_id, '등록', '', public._equipment_place(v_loc, p->>'place_note'), coalesce(p->>'_source', ''));
+    return v_id;
+  end if;
+
+  v_id := (p->>'id')::bigint;
+  select * into old from public.equipment where id = v_id for update;
+  if old.id is null then raise exception '장비를 찾을 수 없습니다.'; end if;
+  v_code := public._equipment_code(coalesce(nullif(trim(p->>'code'), ''), old.code), v_id);
+  if old.whereabouts <> '제자리' and (v_loc is distinct from old.location_id) then
+    raise exception '% 인 장비입니다. 위치는 반입(수리 완료) 처리할 때 정하세요.', old.whereabouts;
+  end if;
+  o := jsonb_build_object('code', old.code, 'name', old.name, 'model', old.model, 'maker', old.maker, 'serial_no', old.serial_no, 'gtin', old.gtin,
+         'owner', old.owner, 'acquired_on', old.acquired_on, 'note', old.note, 'linked', coalesce(public.location_path(old.linked_location_id), ''));
+  update public.equipment set code = v_code, name = trim(p->>'name'), model = trim(coalesce(p->>'model', '')), maker = trim(coalesce(p->>'maker', '')),
+    serial_no = trim(coalesce(p->>'serial_no', '')), gtin = v_gtin, location_id = v_loc, place_note = trim(coalesce(p->>'place_note', '')),
+    linked_location_id = v_link, owner = trim(coalesce(p->>'owner', '')), acquired_on = v_date, note = coalesce(p->>'note', '')
+  where id = v_id;
+  select jsonb_build_object('code', code, 'name', name, 'model', model, 'maker', maker, 'serial_no', serial_no, 'gtin', gtin,
+         'owner', owner, 'acquired_on', acquired_on, 'note', note, 'linked', coalesce(public.location_path(linked_location_id), ''))
+    into n from public.equipment where id = v_id;
+  v_detail := public._diff(o, n, '{"code":"코드(QR 값)","name":"장비명","model":"모델","maker":"제조사","serial_no":"시리얼","gtin":"GTIN","owner":"담당자","acquired_on":"도입일","note":"메모","linked":"연동 보관위치"}');
+  if v_detail is not null then perform public._audit('장비', v_id::text, trim(p->>'name') || ' (' || v_code || ')', '수정', v_detail); end if;
+  -- 위치를 바꿨으면 이동 이력으로 남김
+  if v_loc is distinct from old.location_id or trim(coalesce(p->>'place_note', '')) <> old.place_note then
+    perform public._equipment_event(v_id, '이동', public._equipment_place(old.location_id, old.place_note),
+            public._equipment_place(v_loc, p->>'place_note'), '정보 수정에서 변경');
+  end if;
+  return v_id;
+end $$;
+
+-- 장비 동작: move(이동) · out(반출) · in(반입) · repair_out(수리 의뢰) · repair_in(수리 완료) · status(상태 변경)
+--            dispose(폐기, 관리자) · restore(폐기 취소, 관리자). 바뀐 장비를 돌려줌
+create or replace function public.equipment_action(p_id bigint, p_action text, p jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare e public.equipment; v_loc bigint; v_place text; v_from text; v_to text; v_due date; v_status text;
+  v_note text := trim(coalesce(p->>'note', '')); v_dest text := trim(coalesce(p->>'to', ''));
+begin
+  perform public._me();
+  select * into e from public.equipment where id = p_id for update;
+  if e.id is null then raise exception '장비를 찾을 수 없습니다.'; end if;
+  if e.status = '폐기' and p_action <> 'restore' then raise exception '폐기된 장비입니다.'; end if;
+  begin
+    v_due := nullif(trim(coalesce(p->>'due', '')), '')::date;
+  exception when others then raise exception '반입 예정일 "%" 을(를) 날짜로 읽을 수 없습니다.', p->>'due';
+  end;
+  v_from := public._equipment_place(e.location_id, e.place_note);
+
+  if p_action = 'move' then
+    if e.whereabouts <> '제자리' then raise exception '% 인 장비입니다. 먼저 반입(수리 완료) 처리하세요.', e.whereabouts; end if;
+    if e.linked_location_id is not null then
+      raise exception '보관위치와 연동된 장비입니다. 위치는 관리 > 보관위치에서 그 보관위치를 옮기세요.';
+    end if;
+    v_loc := public._equipment_location(nullif(p->>'location_id', '')::bigint);
+    v_place := trim(coalesce(p->>'place_note', ''));
+    if v_loc is not distinct from e.location_id and v_place = e.place_note then raise exception '지금 위치와 같습니다.'; end if;
+    update public.equipment set location_id = v_loc, place_note = v_place where id = p_id;
+    perform public._equipment_event(p_id, '이동', v_from, public._equipment_place(v_loc, v_place), v_note);
+
+  elsif p_action in ('out', 'repair_out') then
+    if e.whereabouts <> '제자리' then raise exception '이미 % 입니다.', e.whereabouts; end if;
+    if v_dest = '' then raise exception '%를 입력하세요.', case when p_action = 'out' then '반출처(어디로, 누구에게)' else '수리처' end; end if;
+    v_status := nullif(trim(coalesce(p->>'status', '')), '');
+    if v_status is not null and v_status not in ('정상', '점검 필요', '고장') then raise exception '상태 "%" 은(는) 쓸 수 없습니다.', v_status; end if;
+    update public.equipment set whereabouts = case when p_action = 'out' then '반출 중' else '수리 의뢰 중' end,
+      out_to = v_dest, out_due = v_due, status = coalesce(v_status, status) where id = p_id;
+    perform public._equipment_event(p_id, case when p_action = 'out' then '반출' else '수리 의뢰' end, v_from, v_dest,
+      concat_ws(' · ', nullif(v_note, ''), case when v_due is not null then '반입 예정 ' || v_due end,
+                case when v_status is not null and v_status <> e.status then '상태 ' || e.status || ' → ' || v_status end));
+
+  elsif p_action in ('in', 'repair_in') then
+    if p_action = 'in' and e.whereabouts <> '반출 중' then raise exception '반출 중인 장비가 아닙니다.'; end if;
+    if p_action = 'repair_in' and e.whereabouts <> '수리 의뢰 중' then raise exception '수리 의뢰 중인 장비가 아닙니다.'; end if;
+    -- 돌아온 자리: 보내지 않으면 원래 위치 그대로
+    v_loc := case when p ? 'location_id' and e.linked_location_id is null then public._equipment_location(nullif(p->>'location_id', '')::bigint) else e.location_id end;
+    v_place := case when p ? 'place_note' then trim(coalesce(p->>'place_note', '')) else e.place_note end;
+    v_status := case when p_action = 'repair_in' then coalesce(nullif(trim(coalesce(p->>'status', '')), ''), '정상') else e.status end;
+    if v_status not in ('정상', '점검 필요', '고장') then raise exception '상태 "%" 은(는) 쓸 수 없습니다.', v_status; end if;
+    update public.equipment set whereabouts = '제자리', out_to = '', out_due = null, location_id = v_loc, place_note = v_place, status = v_status where id = p_id;
+    perform public._equipment_event(p_id, case when p_action = 'in' then '반입' else '수리 완료' end, e.out_to, public._equipment_place(v_loc, v_place),
+      concat_ws(' · ', nullif(v_note, ''), case when v_status <> e.status then '상태 ' || e.status || ' → ' || v_status end));
+
+  elsif p_action = 'status' then
+    v_status := trim(coalesce(p->>'status', ''));
+    if v_status not in ('정상', '점검 필요', '고장') then raise exception '상태 "%" 은(는) 쓸 수 없습니다. (정상, 점검 필요, 고장)', v_status; end if;
+    if v_status = e.status then raise exception '이미 "%" 상태입니다.', v_status; end if;
+    update public.equipment set status = v_status where id = p_id;
+    perform public._equipment_event(p_id, '상태 변경', '', '', concat_ws(' · ', e.status || ' → ' || v_status, nullif(v_note, '')));
+
+  elsif p_action = 'dispose' then
+    perform public._require_admin();
+    update public.equipment set status = '폐기', whereabouts = '제자리', out_to = '', out_due = null, linked_location_id = null where id = p_id;
+    perform public._equipment_event(p_id, '폐기', v_from, '', concat_ws(' · ', nullif(v_note, ''),
+      case when e.whereabouts <> '제자리' then e.whereabouts || ' 상태에서 폐기 (' || e.out_to || ')' end,
+      case when e.linked_location_id is not null then '보관위치 연동 해제: ' || public.location_path(e.linked_location_id) end));
+
+  elsif p_action = 'restore' then
+    perform public._require_admin();
+    if e.status <> '폐기' then raise exception '폐기된 장비가 아닙니다.'; end if;
+    update public.equipment set status = '정상' where id = p_id;
+    perform public._equipment_event(p_id, '상태 변경', '', '', concat_ws(' · ', '폐기 → 정상 (폐기 취소)', nullif(v_note, '')));
+
+  else
+    raise exception '알 수 없는 동작입니다: %', p_action;
+  end if;
+  return (select public._equipment_json(x) from public.equipment x where x.id = p_id);
+end $$;
+
+-- 장비 엑셀 일괄등록 (관리자). 줄마다 따로 처리해 오류 줄만 빼고 등록하고, 오류 줄 번호와 사유를 돌려줌
+create or replace function public.import_equipment(p_rows jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r jsonb; i int := 0; ok int := 0; errs jsonb := '[]'; v_loc bigint;
+begin
+  perform public._require_admin();
+  for r in select * from jsonb_array_elements(coalesce(p_rows, '[]')) loop
+    i := i + 1;
+    begin
+      v_loc := public._location_by_path(r->>'location');
+      perform public.save_equipment((r - 'id' - 'location' - 'linked_location_id') || jsonb_build_object('location_id', v_loc, '_source', '엑셀 일괄등록'));
+      ok := ok + 1;
+    exception when others then
+      errs := errs || jsonb_build_object('row', coalesce((r->>'_row')::int, i), 'message', sqlerrm);
+    end;
+  end loop;
+  return jsonb_build_object('rows', i, 'ok', ok, 'errors', errs);
+end $$;
+
 -- ---------- 자동 유지(keep-alive) ---------------------------------
 -- 무료 플랜은 1주일간 DB 활동이 없으면 일시정지됨. GitHub Actions 가 3일마다 호출(.github/workflows/keepalive.yml).
 -- 로그인 없이 호출 가능하지만 데이터는 돌려주지 않음 (정상 여부와 시각만).
@@ -2253,7 +2567,9 @@ declare f regprocedure;
     -- 관리자 (함수 안에서 관리자 검사)
     'save_location','delete_location','save_category','save_subcategory','delete_category','delete_subcategory',
     'list_users','update_user','reset_user_password','set_setting',
-    'merge_candidates','mark_not_same','merge_products','unmerge_products','list_merges'];
+    'merge_candidates','mark_not_same','merge_products','unmerge_products','list_merges',
+    -- 장비 (등록·정보 수정·폐기·엑셀은 함수 안에서 관리자 검사)
+    'list_equipment','find_equipment','list_equipment_events','equipment_action','save_equipment','import_equipment'];
 begin
   for f in select p.oid::regprocedure from pg_proc p
            where p.pronamespace = 'public'::regnamespace and p.proname = any(api) loop

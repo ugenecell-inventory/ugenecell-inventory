@@ -842,8 +842,10 @@ test('재고 자료 초기화 SQL: 확인 문구 없이는 아무것도 안 지�
   await t.rpc('submit_stocktake', { p: { location_id: loc, items: st.map((s) => ({ lot_id: s.lot_id, location_id: loc, expected: Number(s.qty), counted: Number(s.qty) })) } });
   await t.rpc('merge_products', { p_from: b, p_into: a });
   await t.rpc('set_setting', { p_key: 'expiry_warn_days', p_value: 45 });
+  const eqId = await t.rpc('save_equipment', { p: { name: '원심분리기', location_id: loc } });   // 장비는 초기화 대상이 아님
+  await t.rpc('equipment_action', { p_id: eqId, p_action: 'out', p: { to: '2층' } });
   const count = async (tbl) => Number((await t.db.query(`select count(*) n from public.${tbl}`)).rows[0].n);
-  const keep = ['profiles', 'locations', 'categories', 'subcategories', 'settings'];
+  const keep = ['profiles', 'locations', 'categories', 'subcategories', 'settings', 'equipment', 'equipment_events'];
   const before = Object.fromEntries(await Promise.all(keep.map(async (k) => [k, await count(k)])));
   assert.ok(await count('transactions') >= 3 && await count('products') === 2);
 

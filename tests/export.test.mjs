@@ -86,7 +86,7 @@ test('제품 / 기록 / 주문 / 경고 / 전체 자료 내보내기', async () 
   assert.ok(sumRows.some(([k, v]) => k === '용도' && /복원/.test(v)), '엑셀은 DB 복원용이 아님을 명시');
   assert.ok(sumRows.some(([k, v]) => k === '기록 기간' && /입출고 \d+건/.test(v)));
   assert.deepEqual(bk.worksheets.map((w) => w.name),
-    ['요약', '제품', '재고', '기록', '주문', '변경 이력', '실사 기록', '실사 상세', '경고', '보관위치', '분류', '사용자']);
+    ['요약', '제품', '재고', '기록', '주문', '변경 이력', '실사 기록', '실사 상세', '장비', '장비 모델별', '장비 이력', '경고', '보관위치', '분류', '사용자']);
   const rowsOf = (ws) => { const h = ws.getRow(3).values; return ws.getRows(4, ws.rowCount - 3).map((r) => Object.fromEntries(h.map((k, i) => [k, r.getCell(i).value]).filter(([k]) => k))); };
   const det = rowsOf(bk.getWorksheet('실사 상세'));
   const broken = det.find((r) => r.Lot === 'SOON');
@@ -322,4 +322,114 @@ test('엑셀 미리보기: 다른 제품에 합쳐진 제품의 회사 + Cat# �
   assert.equal(res[0].plan, '기존 제품에 추가 (합쳐진 제품 → Qiagen · Cat# K-1)');
   assert.equal(res[1].plan, '기존 제품에 추가 (Cat# K-1)');
   assert.match(res[2].errs.join(), /등록된 기본 단위 "box", 이 행 "pkg"/);
+});
+
+// ---------- 장비 엑셀 ----------
+test('장비 엑셀: 양식(장비명만 필수, 드롭다운, 맑은 고딕) · 읽기(제목 별칭, 날짜) · 미리보기 검사 · 오류 행 · 목록 · 라벨용 코드', async () => {
+  const x = await import('../js/equipment-excel.js');
+  const eq = await import('../js/equipment.js');
+  assert.ok(eq.equipmentReady(), '테스트 DB 는 장비 기능이 있는 버전');
+  // 화면의 상태 목록 = DB 의 목록
+  assert.deepEqual(eq.EQ_STATUSES, (await t.db.query(`select public._equipment_statuses() as s`)).rows[0].s);
+
+  await x.downloadEquipmentTemplate();
+  const tpl = await open('장비_일괄등록_양식');
+  assert.deepEqual(fonts(tpl), ['맑은 고딕']);
+  assert.deepEqual(tpl.worksheets.map((w) => w.name), ['장비목록', '보관위치', '작성방법']);
+  const ws = tpl.getWorksheet('장비목록');
+  const head = ws.getRow(1).values.slice(1);
+  assert.equal(head[0], '장비명 (필수)');
+  assert.deepEqual(head.map(x.eqHeaderKey), x.EQ_COLUMNS.map(([, k]) => k), '양식의 제목은 모두 그대로 읽힘');
+  assert.ok(!head.some((h) => /수량|Lot|유효기간|단위/.test(h)), '시약 양식의 열이 없음');
+  const statusCol = head.indexOf('상태') + 1;
+  assert.equal(ws.getCell(50, statusCol).dataValidation.formulae[0], '"정상,점검 필요,고장"');
+  assert.equal(ws.getColumn(head.indexOf('코드') + 1).numFmt, '@', '코드는 글자로 (앞의 0 이 사라지지 않게)');
+
+  // 읽기: 제목 별칭, 엑셀 날짜 숫자, 빈 줄 건너뜀
+  const rows = x.readEquipmentRows([
+    ['장비 자산 대장'], [],
+    ['품명', '관리번호', '모델명', 'S/N', '위치', '구입일', '비고', '모르는 열'],
+    ['원심분리기', 'AS-001', '5424R', 'SN1', '상온 선반', 45000, '메모', 'x'],
+    ['', '', '', '', '', '', '', ''],
+    ['피펫', '', 'P200', '', '없는 방 > 선반', '2025.3.2', '', ''],
+    ['저울', '', '', '', '', '어제', '', ''],
+  ]);
+  assert.equal(rows.length, 3);
+  assert.deepEqual([rows[0].name, rows[0].code, rows[0].model, rows[0].serial_no, rows[0].location, rows[0].acquired_on, rows[0].note, rows[0]._row],
+    ['원심분리기', 'AS-001', '5424R', 'SN1', '상온 선반', '2023-03-15', '메모', 4]);
+  assert.equal(rows[1].acquired_on, '2025-03-02'); assert.equal(rows[1]._row, 6);
+  assert.equal(rows[2].acquired_on, 'INVALID:어제');
+  assert.throws(() => x.readEquipmentRows([['분류', '제품명', '회사']]), /장비 양식/);
+
+  // 미리보기 검사
+  const chk = x.checkEquipmentRows([
+    { _row: 2, name: '원심분리기', code: 'AS-001', location: '상온 선반', status: '', acquired_on: '', gtin: '' },
+    { _row: 3, name: '', code: 'AS-002', location: '', status: '', acquired_on: '', gtin: '' },
+    { _row: 4, name: '중복', code: 'as-001', location: '', status: '', acquired_on: '', gtin: '' },
+    { _row: 5, name: '이미 있음', code: 'eq-0001', location: '', status: '', acquired_on: '', gtin: '' },
+    { _row: 6, name: '바코드', code: '8801234567893', location: '', status: '', acquired_on: '', gtin: '' },
+    { _row: 7, name: 'Cat', code: 'mm1', location: '', status: '', acquired_on: '', gtin: '' },
+    { _row: 8, name: '상태', code: '', location: '', status: '폐기', acquired_on: 'INVALID:어제', gtin: '123' },
+    { _row: 9, name: '새 위치', code: '', location: '없는 방>선반', place_note: '', status: '고장', acquired_on: '', gtin: '' },
+    { _row: 10, name: '자동', code: '', location: '냉동고 >  1칸', status: '', acquired_on: '', gtin: '' },
+  ], { existing: [{ code: 'EQ-0001', name: '냉동고' }], products: [{ cat_no: 'MM1', name: '마스터믹스' }], locations: ['냉동고 > 1칸', '상온 선반'] });
+  const err = (i) => chk[i].errs.join(' / ');
+  assert.equal(err(0), ''); assert.equal(chk[0].plan, '코드 AS-001'); assert.equal(chk[0].warn, '');
+  assert.match(err(1), /장비명이 비어/);
+  assert.match(err(2), /2행과 코드가 같습니다/);
+  assert.match(err(3), /이미 등록된 장비 "냉동고"/);
+  assert.match(err(4), /제품 바코드\(GTIN\) 형식/);
+  assert.match(err(5), /제품 "마스터믹스"의 Cat#/);
+  assert.match(err(6), /상태 "폐기"/); assert.match(err(6), /도입일 "어제"/); assert.match(err(6), /GTIN 자릿수/);
+  assert.equal(err(7), ''); assert.match(chk[7].warn, /없는 보관위치/);
+  assert.equal(err(8), ''); assert.equal(chk[8].plan, '코드 자동 (EQ-…)'); assert.equal(chk[8].warn, '', '띄어쓰기가 달라도 같은 위치로 봄');
+
+  // 오류 행 파일: 그대로 다시 올릴 수 있는 형식
+  await x.downloadEquipmentErrors([{ r: { _row: 8, name: '상태', code: '', status: '폐기', acquired_on: 'INVALID:어제' }, message: err(6) }]);
+  const ew = (await open('장비_일괄등록_오류행')).worksheets[0];
+  const eh = ew.getRow(1).values.slice(1);
+  assert.deepEqual(eh.slice(0, 3), ['원본 행', '오류 사유', '장비명 (필수)']);
+  const back = x.readEquipmentRows([eh, ew.getRow(2).values.slice(1).map((v) => v ?? '')]);
+  assert.deepEqual([back[0].name, back[0].status, back[0].acquired_on], ['상태', '폐기', 'INVALID:어제'], '앞의 두 열은 무시되고 원래 적은 값이 그대로');
+
+  // 목록 · 라벨용 코드 내려받기
+  const a = await t.rpc('save_equipment', { p: { name: '피펫 P200', model: 'P200', maker: 'Gilson', location_id: shelf } });
+  await t.rpc('save_equipment', { p: { name: '피펫 P200', model: 'P200', maker: 'Gilson' } });
+  const c = await t.rpc('save_equipment', { p: { name: '볼텍스', code: 'VX-1' } });
+  await t.rpc('equipment_action', { p_id: a, p_action: 'out', p: { to: '2층', due: isoDate(-1) } });
+  await t.rpc('equipment_action', { p_id: c, p_action: 'dispose', p: {} });
+  await x.exportEquipment();
+  const lw = await open('장비목록_');
+  assert.deepEqual(fonts(lw), ['맑은 고딕']);
+  assert.deepEqual(lw.worksheets.map((w) => w.name), ['장비', '장비 모델별', '장비 이력']);
+  const rowsOf = (w) => { const h = w.getRow(3).values; return w.getRows(4, w.rowCount - 3).map((r) => Object.fromEntries(h.map((k, i) => [k, r.getCell(i).value]).filter(([k]) => k))); };
+  const list = rowsOf(lw.getWorksheet('장비'));
+  assert.equal(list.length, 3);
+  const outRow = list.find((r) => r.소재 === '반출 중');
+  assert.deepEqual([outRow.코드, outRow.보관위치, outRow['반출처 · 수리처']], ['EQ-0001', '상온 선반', '2층']);
+  assert.deepEqual(rowsOf(lw.getWorksheet('장비 모델별')).map((r) => [r.장비명, r.대수, r['자리 비움']]), [['피펫 P200', 2, 1]], '폐기한 장비는 대수에서 빠짐');
+  assert.ok(rowsOf(lw.getWorksheet('장비 이력')).some((r) => r.구분 === '반출' && r.이후 === '2층'));
+  await x.exportLabelCodes();
+  const lab = (await open('장비_라벨용_코드_')).worksheets[0];
+  assert.deepEqual(lab.getRow(1).values.slice(1), ['코드', '장비명', '모델', '보관위치'], '제목 한 줄 + 자료만 (라벨 앱에서 불러오기 쉽게)');
+  assert.deepEqual(lab.getColumn(1).values.slice(2), ['EQ-0001', 'EQ-0002'], '폐기한 장비의 라벨은 만들지 않음');
+
+  // 목록 화면의 판단: 검색 · 필터 · 묶음 · 대수
+  const all = await t.rpc('list_equipment');
+  assert.deepEqual(eq.equipmentCounts(all), { total: 2, out: 1, repair: 0, overdue: 1, noLoc: 1, broken: 0 });
+  assert.equal(eq.filterEquipment(all, {}).length, 2, '폐기는 기본으로 숨김');
+  assert.equal(eq.filterEquipment(all, { disposed: true }).length, 3);
+  assert.equal(eq.filterEquipment(all, { status: '폐기' }).length, 1);
+  assert.deepEqual(eq.filterEquipment(all, { where: 'overdue' }).map((e) => e.code), ['EQ-0001']);
+  assert.deepEqual(eq.filterEquipment(all, { loc: 'none' }).map((e) => e.code), ['EQ-0002']);
+  assert.deepEqual(eq.filterEquipment(all, { loc: new Set([shelf]) }).map((e) => e.code), ['EQ-0001']);
+  assert.deepEqual(eq.filterEquipment(all, { q: 'gilson eq-0002' }).map((e) => e.code), ['EQ-0002'], '띄어 쓴 검색어는 모두 들어 있어야 함');
+  assert.deepEqual(eq.groupEquipment(eq.filterEquipment(all, {}), 'model').map((g) => [g.label, g.sub, g.items.length]), [['피펫 P200', 'P200 · Gilson', 2]]);
+  assert.deepEqual(eq.groupEquipment(eq.filterEquipment(all, {}), 'location').map((g) => g.label), ['상온 선반', '위치 미지정']);
+  assert.deepEqual([...eq.equipmentByLocation(all)], [[shelf, 1]]);
+  const acts = (code, admin) => eq.availableActions(all.find((e) => e.code === code), admin).map(([k]) => k);
+  assert.deepEqual(acts('EQ-0001', false), ['in'], '반출 중에는 반입만');
+  assert.deepEqual(acts('EQ-0002', false), ['move', 'out', 'repair_out', 'status']);
+  assert.deepEqual(acts('EQ-0002', true), ['move', 'out', 'repair_out', 'status', 'edit', 'dispose']);
+  assert.deepEqual(acts('VX-1', true), ['restore', 'edit']); assert.deepEqual(acts('VX-1', false), []);
 });

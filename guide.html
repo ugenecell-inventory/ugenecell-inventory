@@ -109,6 +109,7 @@
   <a href="#admin">13. 관리자 기능</a>
   <a href="#safety">14. 실수 방지 장치</a>
   <a href="#faq">15. 자주 묻는 질문</a>
+  <a href="#equipment">16. 장비</a>
 </nav>
 
 <main>
@@ -124,6 +125,7 @@
     <tr><td>냉동고 수량이 맞지 않는다</td><td><span class="menu">실사</span> (한 개만이면 작업 메뉴 → 실사 조정)</td><td><a class="go" href="#count"><span class="n">9</span>실사</a></td></tr>
     <tr><td>만료 시약을 발견했다</td><td><span class="menu">경고함</span> 또는 재고 현황 → 작업 메뉴 → <b>폐기</b></td><td><a class="go" href="#alerts"><span class="n">7</span>경고함</a><a class="go" href="#issue"><span class="n">5</span>폐기</a></td></tr>
     <tr><td>어디에 있는지 찾고 싶다</td><td><span class="menu">재고 현황</span>에서 검색 (초성 가능)</td><td><a class="go" href="#stock"><span class="n">6</span>재고 현황</a></td></tr>
+    <tr><td>장비를 옮기거나 빌려준다</td><td><span class="menu">장비</span> → QR 라벨 스캔 또는 검색 → <b>이동 · 반출</b></td><td><a class="go" href="#equipment"><span class="n">16</span>장비</a></td></tr>
     <tr><td>비밀번호를 잊었다</td><td>관리자에게 <b>임시 비밀번호</b> 요청</td><td><a class="go" href="#start"><span class="n">1</span>시작하기</a></td></tr>
   </table>
 </section>
@@ -181,8 +183,9 @@
     <tr><td><span class="menu">실사</span></td><td>위치별로 실물과 장부를 맞추기</td></tr>
     <tr><td><span class="menu">기록</span></td><td>입출고 기록 · 변경 이력 · Lot 추적, 엑셀 내보내기</td></tr>
     <tr><td><span class="menu">주문</span></td><td>주문 요청 → 발주 → 입고까지</td></tr>
+    <tr><td><span class="menu">장비</span></td><td>장비 현황(목록 · 모델별 · 위치별), QR 라벨 스캔, 이동 · 반출 · 반입 · 수리 (<a href="#equipment">16장</a>)</td></tr>
     <tr><td><span class="menu">경고함</span></td><td>유효기간 만료 · 임박, 재고 부족</td></tr>
-    <tr><td><span class="menu">엑셀</span></td><td>일괄등록, 현재 재고 · 제품 목록 · 전체 자료 내보내기</td></tr>
+    <tr><td><span class="menu">엑셀</span></td><td>일괄등록, 현재 재고 · 제품 목록 · 전체 자료 내보내기, 장비 양식 · 장비 목록 · 라벨용 코드 목록</td></tr>
     <tr><td><span class="menu">관리</span></td><td>(관리자만) 사용자 · 보관위치 · 분류 · 제품 정리(중복 합치기) · 설정 · 시스템(버전 · DB 갱신)</td></tr>
   </table>
 </section>
@@ -436,6 +439,30 @@
     <dt>화면이 이상하거나 최신 기능이 안 보입니다.</dt>
     <dd>새 버전이 올라오면 화면 위에 <b>새 버전으로 새로고침</b> 버튼이 뜹니다. 그 버튼을 누르면 됩니다. 버튼이 안 보이는데 이상하면 새로고침(PC: <kbd>Ctrl</kbd>+<kbd>F5</kbd>)을 해 보세요.</dd>
   </dl>
+</section>
+
+<!-- 16 -->
+<section id="equipment">
+  <h2><span class="no">16</span>장비</h2>
+  <p>장비는 시약 · 소모품과 따로 관리합니다. <b>수량이 없고 한 대가 한 줄</b>이며, 출고 대신 <b>이동 · 반출 · 반입 · 수리</b>로 기록합니다. 메뉴는 <span class="menu">장비</span>입니다.</p>
+  <table>
+    <tr><th>하고 싶은 일</th><th>방법</th></tr>
+    <tr><td>장비 찾기</td><td>검색하거나, 장비에 붙은 <b>QR 라벨</b>을 <span class="btn">QR 스캔</span>으로 찍습니다. 그 장비의 창이 바로 열립니다.</td></tr>
+    <tr><td>자리를 옮겼다</td><td>장비 창 → <span class="btn">이동</span>. 보관위치를 고르거나, 고르기 어려우면 <b>세부 위치</b>에 글로 적습니다(예: 창가 쪽 실험대 왼편).</td></tr>
+    <tr><td>다른 곳에 빌려준다</td><td><span class="btn">반출</span> → 어디로 · 누구에게, 반입 예정일(선택). 돌아오면 <span class="btn p">반입</span>.</td></tr>
+    <tr><td>고장 났다</td><td><span class="btn">상태 변경</span> → 고장 또는 점검 필요. 수리를 보내면 <span class="btn">수리 의뢰</span>, 돌아오면 <span class="btn p">수리 완료</span>.</td></tr>
+    <tr><td>같은 장비가 몇 대인지</td><td>위쪽의 <b>모델별</b>을 누르면 같은 모델끼리 묶어 대수를 보여 줍니다. <b>위치별</b>은 보관위치별 대수입니다.</td></tr>
+    <tr><td>이 방에 무슨 장비가 있나</td><td>보관위치를 고르면 그 아래 위치까지 포함해 보여 줍니다. <span class="menu">재고 현황</span>에서 위치를 고르면 나오는 <b>이 위치의 장비 N대 보기</b>로도 올 수 있습니다.</td></tr>
+  </table>
+  <ul>
+    <li><b>상태</b>(쓸 수 있는가): 정상 · 점검 필요 · 고장 · 폐기. <b>소재</b>(어디 있는가): 제자리 · 반출 중 · 수리 의뢰 중. 둘은 따로 움직입니다.</li>
+    <li>반입 예정일이 지나면 빨갛게 표시되고, 왼쪽 메뉴의 <span class="menu">장비</span> 옆에 숫자가 뜹니다.</li>
+    <li>위치를 모르는 장비는 <b>위치 미지정</b>으로 두어도 됩니다. 위쪽의 “위치 미지정” 숫자를 누르면 그것만 모아 볼 수 있습니다.</li>
+    <li>냉장고 · 냉동고처럼 <b>보관위치이기도 한 장비</b>는 “보관위치 연동” 표시가 붙습니다. 장비 창의 <b>이 보관위치의 재고 보기</b>로 그 안의 시약을 볼 수 있습니다.</li>
+    <li>이동 · 반출 등의 이력은 고치거나 지울 수 없습니다. 잘못 처리했으면 다시 이동 · 반입으로 바로잡습니다.</li>
+    <li>장비 등록 · 정보 수정 · 폐기는 관리자가 합니다. 그 밖의 동작은 누구나 할 수 있고, 누가 했는지 기록됩니다.</li>
+    <li>입고 · 스캔 출고 화면에서 장비 라벨을 찍으면 장비 라벨이라고 알려 줍니다(시약 재고에는 영향이 없습니다).</li>
+  </ul>
 </section>
 </main>
 </div>

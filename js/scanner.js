@@ -87,7 +87,7 @@ async function getDetector() {
 }
 
 // 카메라 스캔 창. 결과 문자열 또는 undefined 반환
-export async function scanWithCamera() {
+export async function scanWithCamera({ title = '바코드 스캔', hint = '' } = {}) {
   if (!navigator.mediaDevices?.getUserMedia) {
     toast('이 브라우저에서는 카메라를 쓸 수 없습니다. (HTTPS 주소에서 열어야 합니다)', 'error');
     return undefined;
@@ -95,9 +95,9 @@ export async function scanWithCamera() {
   let stream, timer, stopped = false, detector, found;
   const stop = () => { stopped = true; clearTimeout(timer); stream?.getTracks().forEach((t) => t.stop()); };
   await modal({
-    title: '바코드 스캔', cancelLabel: '닫기',
+    title, cancelLabel: '닫기',
     body: `<div class="scan-box"><video playsinline muted></video><div class="scan-frame"></div></div>
-      <p class="hint center" id="scan-msg">카메라 준비 중… 라벨의 2D 바코드(DataMatrix)를 네모 안에 맞춰 주세요.</p>`,
+      <p class="hint center" id="scan-msg">카메라 준비 중… ${esc(hint || '라벨의 2D 바코드(DataMatrix)를 네모 안에 맞춰 주세요.')}</p>`,
     onOpen: async (dlg) => {
       const video = dlg.querySelector('video');
       const msg = dlg.querySelector('#scan-msg');
@@ -108,13 +108,13 @@ export async function scanWithCamera() {
         [stream, detector] = await Promise.all([cam, getDetector()]);
         if (stopped) return stop();
         video.srcObject = stream; await video.play();
-        msg.textContent = '라벨의 바코드를 네모 안에 맞춰 주세요. 작은 2D 코드는 10~15cm 거리에서 잘 읽힙니다.';
+        msg.textContent = hint || '라벨의 바코드를 네모 안에 맞춰 주세요. 작은 2D 코드는 10~15cm 거리에서 잘 읽힙니다.';
         const tick = async () => {
           if (stopped) return;
           try {
             const codes = await detector.detect(video);
             if (codes.length) {
-              const best = codes.find((c) => c.format === 'data_matrix') || codes[0];
+              const best = codes.find((c) => c.format === (hint ? 'qr_code' : 'data_matrix')) || codes[0];
               navigator.vibrate?.(80);
               found = best.rawValue;
               stop(); dlg.close();

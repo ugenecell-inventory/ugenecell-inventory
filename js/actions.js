@@ -244,6 +244,12 @@ export async function scanAndIssue(raw) {
     if (!stock.some((s) => s.product_id === pid)) { toast(`${prod?.name || '해당 제품'}의 재고가 없습니다.`, 'error'); return false; }
     return openFefoIssue({ product_id: pid });
   }
+  // 제품 바코드가 아니면 장비의 QR 라벨인지 확인 (장비 코드는 제품 바코드·Cat# 와 겹치지 않게 DB 가 막음)
+  if (!r.gs1) {
+    const eqm = await import('./equipment.js');
+    const eq = eqm.equipmentReady() ? await api().rpc('find_equipment', { p_code: r.raw }).catch(() => null) : null;
+    if (eq) { toast(`장비 라벨입니다: ${eq.name}. 장비 창을 엽니다.`); await eqm.showEquipment(eq); return false; }
+  }
   toast(`등록되지 않은 바코드입니다${r.gtin ? ` (GTIN ${r.gtin})` : ''}. 입고 화면에서 제품에 연결하세요.`, 'error');
   return false;
 }

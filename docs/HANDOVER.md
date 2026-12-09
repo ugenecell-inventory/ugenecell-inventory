@@ -60,6 +60,8 @@ js/app.js               시작, 로그인 · 가입 · 비밀번호, 메뉴와 �
 js/backend.js           Supabase 연결 / 체험 모드(브라우저 안 PostgreSQL) 연결
 js/config.js            Supabase 주소와 공개용 키, 회사명
 js/ui.js                공통 도우미: store, 숫자 · 날짜 표시, 창(modal), 알림(toast), 위치 · 분류 · 상태 목록
+js/equipment.js         장비: 상태 목록, 상세 창, 이동 · 반출 · 수리 창, 등록 양식, QR 스캔 (목록 화면은 js/pages/equipment.js)
+js/equipment-excel.js   장비 엑셀: 양식, 올리기 미리보기, 장비 목록 · 라벨용 코드 내려받기
 js/actions.js           재고 줄의 작업(출고 · 이동 · 소분 · 상태 변경 · 실사 조정 · 폐기 · Lot 수정), 제품 등록 창, FEFO
 js/picker.js            제품 검색 선택기 (초성 검색)
 js/scanner.js, lookup.js, barcode-register.js   바코드 스캔 · 제품 정보 조회 · 바코드로 제품 등록
@@ -68,8 +70,8 @@ js/icons.js             아이콘 (SVG)
 js/login-id.js          아이디 → 내부 이메일, 짧은 비밀번호 처리
 js/version.js           버전 (도구가 만듦, 직접 고치지 않음)
 js/version-check.js     버전 알림을 띄울지 판단
-js/pages/*.js           메뉴 화면 하나당 파일 하나 (dashboard, stock, receive, products, count, history, orders, alerts, excel, admin)
-supabase/schema.sql     DB 전체: 표, 권한, 함수 (약 2,300줄, 함수 95개)
+js/pages/*.js           메뉴 화면 하나당 파일 하나 (dashboard, stock, receive, products, count, history, orders, equipment, alerts, excel, admin)
+supabase/schema.sql     DB 전체: 표, 권한, 함수 (약 2,600줄, 함수 110여 개)
 supabase/maintenance/reset-inventory.sql   재고 자료 초기화 (1회용, 평소에는 쓰지 않음)
 tests/                  시나리오 테스트 (node --test)
 tools/stamp.mjs         버전 도장 (npm test 앞에 자동 실행)
@@ -78,7 +80,7 @@ version.json            사이트에 올라가 있는 버전 (도구가 만듦)
 docs/HANDOVER.md        이 문서
 ```
 
-`schema.sql` 안의 순서: 표 정의 → 내부 도우미(`_` 로 시작) → 조회 → 재고 변경 → 주문 → 경고 → 엑셀 일괄등록 → 관리자 기능 → 제품 합치기 → 비밀번호 → Lot 추적 → 실사 → 분류 → 자동 유지 → 실행 권한(허용 목록).
+`schema.sql` 안의 순서: 표 정의 → 내부 도우미(`_` 로 시작) → 조회 → 재고 변경 → 주문 → 경고 → 엑셀 일괄등록 → 관리자 기능 → 제품 합치기 → 비밀번호 → Lot 추적 → 실사 → 분류 → 장비 → 자동 유지 → 실행 권한(허용 목록).
 구역마다 `-- ---------- 제목 ----------` 주석이 있어 검색으로 찾습니다.
 
 ## 4. 개발 환경
@@ -154,10 +156,12 @@ products (제품: 회사 + Cat# 로 구분, 기본 단위)
     └ stock (위치별 수량)
 transactions (입출고 기록, 불변)   orders / order_events (주문과 이력)
 stocktakes / stocktake_items (실사)   audit_log (변경 이력)   locations / categories / profiles / settings
+equipment (장비: 한 대 = 한 줄, code = QR 값)  └ equipment_events (이동 · 반출 · 수리 이력, 불변)
 ```
 
 - `lots.factor`: "제품 기본 단위 1 = 이 단위 몇 개". 제품 총 재고 = Σ(수량 ÷ factor). 소분과 엑셀의 `box > 10 pkg` 가 이 값을 씁니다.
 - 합쳐진 제품은 `products.merged_into` 로 남긴 제품을 가리킵니다. 제품을 찾는 곳은 `_resolve_product()` 를 거칩니다.
+- **장비는 재고 구조와 섞지 않습니다.** `equipment` 는 `locations` 만 함께 씁니다(`location_id` 는 비울 수 있고, `linked_location_id` 는 "이 장비가 곧 이 보관위치"). 상태(`status`)와 소재(`whereabouts`)는 따로 움직이고, 바꾸는 길은 `equipment_action()` 하나입니다. QR 라벨은 사이트가 만들지 않고, 읽은 값을 `code` 와 맞춰 봅니다(`find_equipment`). 코드가 제품 바코드 · Cat# 와 겹치지 않게 `_equipment_code()` 가 막습니다. 장비 상태 목록은 DB(`_equipment_statuses`)와 화면(`js/equipment.js` 의 `EQ_STATUSES`) 두 곳에 있고 테스트가 같은지 봅니다.
 
 ## 8. 화면을 고칠 때의 규칙
 
@@ -179,12 +183,13 @@ stocktakes / stocktake_items (실사)   audit_log (변경 이력)   locations / 
 |---|---|
 | `inventory.test.mjs` | 입고 · 출고 · 소분 · 상태 · FEFO · 실사 · 주문 · 엑셀 · Cat# 규칙 · 제품 합치기 · 초기화 SQL · 위치 종류 · 권한 |
 | `export.test.mjs` | 엑셀 양식 · 내보내기 파일, 엑셀 미리보기 판단(단위 섞임 등) |
+| `equipment.test.mjs` | 장비: 코드 규칙, 권한, 이동 · 반출 · 수리 · 폐기, 보관위치 연동, 엑셀 일괄등록 (장비 엑셀 파일과 목록 판단은 `export.test.mjs`) |
 | `review-fixes.test.mjs`, `stocktake-orders.test.mjs` | 과거에 발견한 문제의 재발 방지 |
 | `ui.test.mjs` | 화면 코드의 정적 검사(라벨 규칙), 수량 표시 |
 | `login-id.test.mjs`, `picker.test.mjs`, `barcode.test.mjs`, `lookup.test.mjs`, `migration.test.mjs` | 아이디 · 비밀번호 변환, 검색, 바코드, 예전 자료 변환 |
 | `concurrency.mjs` | 동시성 테스트. 실제 PostgreSQL 이 필요해 평소에는 돌리지 않음(`npm run test:concurrency`) |
 
-`migration.test.mjs` 는 예전(연습 단계) `schema.sql` 을 git 이력에서 꺼내 쓰는데, 회사 저장소에는 그 이력이 없어 **건너뜀(skip)** 으로 표시됩니다. 그래서 Actions 에서는 77개 중 76개 통과 · 1개 건너뜀이 정상입니다.
+`migration.test.mjs` 는 예전(연습 단계) `schema.sql` 을 git 이력에서 꺼내 쓰는데, 회사 저장소에는 그 이력이 없어 **건너뜀(skip)** 으로 표시됩니다. 그래서 Actions 에서는 85개 중 84개 통과 · 1개 건너뜀이 정상입니다.
 
 새 테스트는 `tests/helpers.mjs` 의 `setupDb()` 로 시작합니다. `t.rpc(이름, 인자)`, `t.as('admin' | 'member' | 'pending')`, `t.product(...)`, `t.loc('상위 > 하위')`, `t.total(제품)`, `t.ledgerOk()` 를 씁니다. **기능을 고치면 테스트를 같이 고치거나 추가합니다.**
 
@@ -232,6 +237,7 @@ stocktakes / stocktake_items (실사)   audit_log (변경 이력)   locations / 
 - **관리자 = 사이트 관리자**: 주문 승인자가 아닙니다. 주문은 누구나 요청 · 발주하고, 관리자는 오류 정정만 합니다.
 - **느슨한 통제**: 만료 재고도 출고를 막지 않고 알리기만 합니다. 내부 재고를 편하게 추적하는 것이 목적이지 엄격한 통제가 목적이 아닙니다.
 - **Cat# 없는 제품 허용, 제품 합치기**: 초기 자료가 정리되지 않은 상태로 들어온다는 현실 때문. "일단 올리고 나중에 정리"가 가능해야 했습니다.
+- **장비는 별도 메뉴 · 별도 표**: 수량 · Lot · 유효기간이 없고 한 대씩 고유해 재고 표에 넣으면 실사 · 부족 알림 · 엑셀에 예외가 생깁니다. 위치는 한꺼번에 정리할 수 없다는 현장 사정 때문에 선택 사항으로 두었습니다. QR 라벨은 외부 라벨기(NIIMBOT)로 만들기로 해 사이트에는 QR 생성 기능이 없습니다. 반입 예정일 초과는 경고함이 아니라 장비 메뉴 배지와 대시보드에 표시합니다(경고함은 제품 · Lot 의 확인 처리 구조라 섞지 않음).
 - **백업을 비공개 저장소로**: 공개 저장소의 Actions 산출물은 로그인한 누구나 받을 수 있기 때문.
 - **버전 도장과 알림 띠**: DB 갱신을 사람이 직접 해야 하는 구조라, 빠뜨렸을 때 화면이 알려 주도록.
 
@@ -246,6 +252,7 @@ stocktakes / stocktake_items (실사)   audit_log (변경 이력)   locations / 
 - 외부 라이브러리를 저장소에 넣어 배포 서버 의존 없애기
 - 자동 테스트가 통과해야만 배포되게 하기(Pages 를 Actions 배포로 전환)
 - 중복 의심 제품의 유사 이름 탐지, 일괄등록 되돌리기
+- 장비: 점검 · 교정 주기와 이력, 장비 실사(라벨을 찍어 있는지 확인), 엑셀로 기존 장비 정보 일괄 수정
 
 보안 관련 상세 평가와 우선순위는 비공개 저장소의 `HANDOVER.md` 에 있습니다.
 

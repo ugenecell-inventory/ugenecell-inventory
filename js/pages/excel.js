@@ -2,6 +2,7 @@
 import { store, esc, $, fmtQty, fmtDate, categoryNames, subNames, STATUSES, normStatus, loadXLSX, downloadXlsx, toast, refreshBootstrap, refreshAlertBadge, locationPath, locationTree, confirmBox } from '../ui.js';
 import { exportStock, exportProducts, exportBackup } from '../exports.js';
 import { loadExcelJS, applyFont, saveWorkbook } from '../xlsx.js';
+import { equipmentReady } from '../equipment.js';
 
 // 양식 생성은 ExcelJS (틀 고정·드롭다운·서식 지원), 읽기는 SheetJS
 
@@ -359,8 +360,30 @@ export async function render(root) {
           <button class="btn" data-exp="all"><b>전체 자료</b><span class="muted small">모든 기간 · 제품 · 재고 · 기록 · 주문 · 실사 · 변경 이력 · 분류 (보관·열람용, DB 복원은 별도 DB 백업)</span></button>
         </div>
         <p class="hint">입출고 기록은 <a href="#/history">기록</a> 메뉴에서 기간을 정해 내보낼 수 있습니다.</p>
+        ${equipmentReady() ? `<h3 class="eq-x-head">장비</h3>
+        <p class="hint">장비는 시약과 양식이 다릅니다(수량 · Lot 없음, 한 줄 = 한 대). 아래 장비 전용 양식만 쓰세요.</p>
+        <div class="export-list">
+          ${store.me.role === 'admin' ? `<button class="btn" data-eqx="template"><b>장비 양식 다운로드</b><span class="muted small">장비명만 필수 · 코드를 비우면 자동(EQ-0001 …)</span></button>
+          <label class="btn eq-x-file"><input type="file" id="eqx-file" accept=".xlsx,.xls,.csv" hidden><b>장비 엑셀 올리기</b><span class="muted small">미리보기에서 오류를 확인한 뒤 등록</span></label>` : ''}
+          <button class="btn" data-eqx="export"><b>장비 목록</b><span class="muted small">장비 · 모델별 대수 · 이력(이동 · 반출 · 수리)</span></button>
+          <button class="btn" data-eqx="labels"><b>라벨용 코드 목록</b><span class="muted small">QR 라벨에 넣을 값(코드)과 장비명 · 라벨기 앱에 불러올 단순한 표</span></button>
+        </div>` : ''}
       </section>
     </div>`;
+
+  // 장비 엑셀 (필요할 때만 불러옴)
+  root.querySelectorAll('[data-eqx]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      const m = await import('../equipment-excel.js');
+      await { template: m.downloadEquipmentTemplate, export: m.exportEquipment, labels: m.exportLabelCodes }[b.dataset.eqx]();
+    } catch (err) { toast(err.message, 'error'); } finally { b.disabled = false; }
+  }));
+  $('#eqx-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    try { await (await import('../equipment-excel.js')).importEquipmentFile(file); } catch (err) { toast(err.message, 'error'); }
+  });
 
   $('#x-template').addEventListener('click', async (e) => {
     e.target.disabled = true;

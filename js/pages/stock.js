@@ -3,6 +3,7 @@ import { store, esc, $, $$, fmtQty, expiryBadge, statusBadge, locationTree, desc
   categoryFilterOptions, matchCategory, catTag, STATUSES, debounce, daysUntil, warnDays, modal, toast, refreshAlertBadge, isAutoCat, hashParam, qtyUnit, locationKind, locationIcon } from '../ui.js';
 import { actionSelect, runAction, openFefoIssue, scanAndIssue } from '../actions.js';
 import { icon } from '../icons.js';
+import { equipmentReady, equipmentByLocation } from '../equipment.js';
 
 const state = { loc: null, locQ: '', q: '', category: '', status: '', expiring: false, todo: '', view: 'lot', open: new Set(), locOpen: null };
 // 정리 필요: 처음 자료를 일단 올린 뒤 채워 넣을 것들
@@ -10,6 +11,12 @@ const TODO = { lot: ['Lot 없음', (r) => !r.lot_no], exp: ['유효기간 없음
 
 export async function render(root) {
   if (Object.hasOwn(TODO, hashParam('todo') ?? '')) { state.todo = hashParam('todo'); state.loc = null; }   // 대시보드의 "정리 필요"에서 옴
+  const startLoc = store.locations.find((l) => l.active && String(l.id) === hashParam('loc'));   // 장비 화면의 "이 보관위치의 재고 보기"에서 옴
+  if (startLoc) {
+    state.loc = startLoc.id; state.locQ = ''; state.q = ''; state.todo = '';
+    state.locOpen ??= new Set();
+    for (let p = startLoc; p; p = store.locations.find((l) => l.id === p.parent_id)) state.locOpen.add(p.id);
+  }
   root.innerHTML = `
     <div class="stock-layout">
       <aside class="loc-panel card">
@@ -37,8 +44,13 @@ export async function render(root) {
       </section>
     </div>`;
 
-  let rows = [];
-  const load = async () => { const r = await store.api.rpc('list_stock'); if (!root.isConnected) return; rows = r; draw(); };   // 다른 화면으로 이동했으면 그리지 않음
+  let rows = [], eqAt = new Map();   // eqAt: 보관위치 id → 그 위치에 놓인 장비 대수
+  const load = async () => {
+    const [r, eq] = await Promise.all([store.api.rpc('list_stock'), equipmentReady() ? store.api.rpc('list_equipment').catch(() => []) : []]);
+    if (!root.isConnected) return;   // 다른 화면으로 이동했으면 그리지 않음
+    rows = r; eqAt = equipmentByLocation(eq); draw();
+  };
+  const eqTotal = (id) => [...descendantIds(id)].reduce((s, x) => s + (eqAt.get(x) || 0), 0);
 
   const filtered = () => {
     const q = state.q.trim().toLowerCase();
@@ -86,7 +98,7 @@ export async function render(root) {
     $('#loc-tree').innerHTML = `
       <div class="loc-node ${state.loc ? '' : 'sel'}" data-loc=""><span>전체</span><span class="loc-all">${hits ? `<span class="muted small">검색 ${hits.size}곳</span>` : hasKids.size ? `<button type="button" class="tw-all" data-twall="${allOpen ? 'close' : 'open'}">${allOpen ? '모두 접기' : '모두 펼치기'}</button>` : ''}<span class="cnt">${rows.length}</span></span></div>
       ${visible.map((l) => `<div class="loc-node ${state.loc === l.id ? 'sel' : ''} ${hits && !hits.has(l.id) ? 'dim' : ''}" data-loc="${l.id}" style="padding-left:${4 + l.depth * 16}px" title="${esc(l.path)}${locationKind(l.id).kind ? ` · ${esc(locationKind(l.id).kind)}` : ''}${l.note ? '\n' + esc(l.note) : ''}">
-          <span class="ln">${tw(l)}${locationIcon(l.id, { slot: true })}${esc(l.name)}</span><span class="cnt">${total(l.id) || ''}</span></div>`).join('')}
+          <span class="ln">${tw(l)}${locationIcon(l.id, { slot: true })}${esc(l.name)}</span><span class="loc-all">${eqTotal(l.id) ? `<span class="cnt-eq" title="장비 ${eqTotal(l.id)}대 (하위 위치 포함)">${icon('equip', 11)}${eqTotal(l.id)}</span>` : ''}<span class="cnt">${total(l.id) || ''}</span></span></div>`).join('')}
       ${tree.length ? (hits && !hits.size ? '<p class="muted small">일치하는 위치가 없습니다.</p>' : '') : '<p class="muted small">보관위치가 없습니다. 관리 메뉴에서 추가하세요.</p>'}`;
   };
 
@@ -94,7 +106,7 @@ export async function render(root) {
     if (!root.isConnected) return;
     drawTree();
     const list = filtered();
-    $('#stock-title').innerHTML = `<b>${state.loc ? esc(locationPath(state.loc)) : '전체 위치'}</b> <span class="muted">· ${list.length}건</span>${state.todo ? ` <span class="badge orange">${TODO[state.todo][0]}만 표시</span> <span class="muted small">${state.todo === 'cat' ? '제품 메뉴의 "제품 정보 수정"에서 Cat#를 넣으세요' : '행의 "작업 ▾ > Lot 정보 수정"에서 넣으세요'}</span>` : ''}`;
+    $('#stock-title').innerHTML = `<b>${state.loc ? esc(locationPath(state.loc)) : '전체 위치'}</b> <span class="muted">· ${list.length}건</span>${state.loc && eqTotal(state.loc) ? ` <a class="small" href="#/equipment?loc=${state.loc}">· 이 위치의 장비 ${eqTotal(state.loc)}대 보기</a>` : ''}${state.todo ? ` <span class="badge orange">${TODO[state.todo][0]}만 표시</span> <span class="muted small">${state.todo === 'cat' ? '제품 메뉴의 "제품 정보 수정"에서 Cat#를 넣으세요' : '행의 "작업 ▾ > Lot 정보 수정"에서 넣으세요'}</span>` : ''}`;
     const tb = $('#stock-table tbody');
     if (!list.length) { tb.innerHTML = `<tr><td colspan="7" class="muted center">표시할 재고가 없습니다.</td></tr>`; return; }
     const lotRow = (r, child = false) => `

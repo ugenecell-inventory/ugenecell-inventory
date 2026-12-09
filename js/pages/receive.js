@@ -4,6 +4,7 @@ import { scanButton, attachScan } from '../scanner.js';
 import { attachProductPicker } from '../picker.js';
 import { suggestFromBarcode, sourceNote } from '../lookup.js';
 import { icon } from '../icons.js';
+import { equipmentReady } from '../equipment.js';
 
 let lastLoc = '';
 
@@ -163,7 +164,11 @@ export async function render(root) {
         renderLink();
       });
     }
-    else { setMode('pick'); $('#prod-search').value = r.raw; $('#prod-search').dispatchEvent(new Event('input')); }
+    else {
+      setMode('pick'); $('#prod-search').value = r.raw; $('#prod-search').dispatchEvent(new Event('input'));
+      // 장비의 QR 라벨을 찍은 경우: 입고에는 쓸 수 없으므로 알려 줌
+      if (equipmentReady()) store.api.rpc('find_equipment', { p_code: r.raw }).then((eq) => { if (eq && root.isConnected) toast(`장비 라벨입니다: ${eq.name} (${eq.code}). 입고에는 쓸 수 없습니다. 장비 메뉴에서 찍어 주세요.`, 'error'); }, () => {});
+    }
     renderLink();
   } });
 

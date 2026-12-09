@@ -544,6 +544,17 @@ label.unit-rel select { height: 30px; padding: 0 6px; }
 .qu-extra { margin-top: 2px; }
 @media (max-width: 640px) { .table.cardify .qu-u { min-width: 0; } }
 
+/* 장비 */
+.eq-code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; white-space: nowrap; }
+.summary .eq-code { font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; vertical-align: middle; }
+.eq-sum { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 10px; font-size: 13px; color: var(--muted); }
+.eq-chip { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.eq-chip:hover { background: var(--hover); } .eq-chip.red { border-color: var(--red); color: var(--red); }
+.eq-actions { flex-wrap: wrap; margin: 12px 0 4px; }
+.eq-x-head { margin-top: 22px; }
+.export-list label.eq-x-file { cursor: pointer; font-weight: 400; }
+.loc-node .cnt-eq { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-size: 11px; }
+
 /* 보관위치 종류 아이콘 (저온 위치는 푸른색) */
 .loc-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--muted); margin-right: 5px; vertical-align: -2px; }
 .loc-ico.cold { color: var(--blue); }

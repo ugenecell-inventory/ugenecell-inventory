@@ -5,8 +5,8 @@ import { store, esc, $, $$, fmtQty, fmtDate, fmtDateTime, today, options, TX_TYP
 
 // auto: 기간을 직접 바꾸기 전까지는 화면을 열 때마다 '최근 30일 ~ 오늘'로 다시 맞춤 (탭을 밤새 열어 둬도 오늘 기록이 보이도록)
 const state = { mode: 'tx', from: today(-30), to: today(), auto: true, type: '', entity: '', q: '', lotQ: '' };
-export const AUDIT_ENTITIES = ['제품', 'Lot', '보관위치', '분류', '사용자', '설정'];
-const ENTITY_CLS = { 제품: 'blue', Lot: 'purple', 보관위치: 'green', 분류: 'orange', 사용자: 'gray', 설정: 'gray' };
+export const AUDIT_ENTITIES = ['제품', 'Lot', '장비', '보관위치', '분류', '사용자', '설정'];
+const ENTITY_CLS = { 제품: 'blue', Lot: 'purple', 장비: 'red', 보관위치: 'green', 분류: 'orange', 사용자: 'gray', 설정: 'gray' };
 
 export function auditList(rows, { showEntity = true } = {}) {
   return rows.length ? `<ul class="timeline audit">${rows.map((a) => `<li>

@@ -1,0 +1,262 @@
+// 장비: 공통 목록 값, 상세 창, 이동·반출·반입·수리·폐기 창, 등록 양식, QR 스캔
+// 장비는 재고와 달리 수량이 없고 한 대가 한 줄이다. QR 라벨에 담긴 값 = 장비의 code (라벨은 외부 라벨기로 따로 만든다).
+import { store, esc, fmtDate, fmtDateTime, modal, toast, confirmBox, options, locationOptions, locationIcon } from './ui.js';
+import { icon } from './icons.js';
+import { scanWithCamera } from './scanner.js';
+
+export const EQ_SCHEMA = 7;   // 장비 기능이 들어간 DB 버전. 그보다 이전 DB 에서는 안내만 보여 줌
+// DB 의 _equipment_statuses 와 같은 목록 (tests/equipment.test.mjs 가 확인)
+export const EQ_STATUSES = ['정상', '점검 필요', '고장', '폐기'];
+export const EQ_USABLE = EQ_STATUSES.filter((s) => s !== '폐기');   // 사람이 직접 고를 수 있는 상태 (폐기는 따로)
+export const EQ_WHERE = ['제자리', '반출 중', '수리 의뢰 중'];
+const STATUS_CLS = { 정상: 'green', '점검 필요': 'orange', 고장: 'red', 폐기: 'gray' };
+const WHERE_CLS = { '반출 중': 'blue', '수리 의뢰 중': 'purple' };
+export const EVENT_CLS = { 등록: 'green', 이동: 'gray', 반출: 'blue', 반입: 'blue', '수리 의뢰': 'purple', '수리 완료': 'purple', '상태 변경': 'orange', 폐기: 'red' };
+
+export const equipmentReady = () => (store.schemaVersion ?? 0) >= EQ_SCHEMA;
+const isAdmin = () => store.me?.role === 'admin';
+
+export const eqStatusBadge = (s) => `<span class="badge ${STATUS_CLS[s] || 'gray'}">${esc(s)}</span>`;
+// 소재: 제자리는 표시하지 않고, 반출·수리 중일 때만 어디로 갔는지와 예정일을 보여 줌
+export function eqWhereBadge(e, { detail = true } = {}) {
+  if (e.whereabouts === '제자리') return '';
+  const due = e.out_due ? ` · ${e.overdue ? '예정일 지남 ' : '~'}${esc(fmtDate(e.out_due))}` : '';
+  return `<span class="badge ${e.overdue ? 'red' : WHERE_CLS[e.whereabouts] || 'gray'}">${esc(e.whereabouts)}</span>${detail ? ` <span class="small ${e.overdue ? 'low' : 'muted'}">${esc(e.out_to)}${due}</span>` : ''}`;
+}
+// 위치 표시: 보관위치 경로 + 세부 위치. 없으면 "위치 미지정"
+export function eqPlace(e, { ico = true } = {}) {
+  if (!e.location_id && !e.place_note) return '<span class="badge gray">위치 미지정</span>';
+  const path = e.location_id ? `${ico ? locationIcon(e.location_id, { size: 14, inherit: true }) : ''}<span>${esc(e.location_path)}${e.place_note ? ` <span class="muted">· ${esc(e.place_note)}</span>` : ''}</span>` : `<span class="muted">${esc(e.place_note)}</span>`;
+  return `<span class="loc-cell">${path}</span>${e.linked_location_id ? ' <span class="badge blue" title="이 장비가 곧 이 보관위치입니다">보관위치 연동</span>' : ''}`;
+}
+export const eqModel = (e) => [e.model, e.maker].filter(Boolean).join(' · ');
+
+// ---------- 목록 화면의 판단 (화면 없이 테스트할 수 있게 분리) ----------
+// filter: { q, status, where, loc, disposed } · loc: '' 전체 / 'none' 미지정 / Set(보관위치 id)
+export function filterEquipment(list, f = {}) {
+  const terms = String(f.q || '').toLowerCase().split(' ').filter(Boolean);
+  return list.filter((e) =>
+    (f.status ? e.status === f.status : f.disposed || e.status !== '폐기') &&
+    (!f.where || (f.where === 'overdue' ? e.overdue : e.whereabouts === f.where)) &&
+    (!f.loc || (f.loc === 'none' ? !e.location_id : f.loc.has(e.location_id))) &&
+    terms.every((t) => [e.code, e.name, e.model, e.maker, e.serial_no, e.owner, e.location_path, e.place_note, e.out_to, e.note, e.gtin].some((v) => String(v || '').toLowerCase().includes(t))));
+}
+// by: 'model' (장비명 + 모델 + 제조사가 같은 것끼리) / 'location' (보관위치별). 대수가 많은 묶음부터
+export function groupEquipment(list, by) {
+  const groups = new Map();
+  for (const e of list) {
+    const key = by === 'model' ? [e.name, e.model, e.maker].map((v) => String(v || '').trim().toLowerCase()).join('\u0001') : String(e.location_id ?? '');
+    if (!groups.has(key)) groups.set(key, { key, label: by === 'model' ? e.name : e.location_path || '위치 미지정', sub: by === 'model' ? eqModel(e) : '', location_id: e.location_id, items: [] });
+    groups.get(key).items.push(e);
+  }
+  return [...groups.values()].sort((a, b) => (by === 'location' ? (!a.location_id) - (!b.location_id) || a.label.localeCompare(b.label, 'ko') : b.items.length - a.items.length || a.label.localeCompare(b.label, 'ko')));
+}
+export function equipmentCounts(list) {
+  const live = list.filter((e) => e.status !== '폐기');
+  return { total: live.length, out: live.filter((e) => e.whereabouts === '반출 중').length, repair: live.filter((e) => e.whereabouts === '수리 의뢰 중').length,
+    overdue: live.filter((e) => e.overdue).length, noLoc: live.filter((e) => !e.location_id).length, broken: live.filter((e) => e.status !== '정상').length };
+}
+// 보관위치별 장비 대수 (폐기 제외). 재고 현황의 위치 나무에서 씀
+export function equipmentByLocation(list) {
+  const m = new Map();
+  for (const e of list) if (e.status !== '폐기' && e.location_id) m.set(e.location_id, (m.get(e.location_id) || 0) + 1);
+  return m;
+}
+
+// 메뉴의 장비 배지: 반입 예정일이 지난 장비 수
+export async function refreshEquipmentBadge(list) {
+  const el = document.getElementById('eq-badge'); if (!el) return;
+  if (!equipmentReady()) { el.hidden = true; return; }
+  try {
+    list ??= await store.api.rpc('list_equipment');
+    const n = equipmentCounts(list).overdue;
+    el.textContent = n; el.hidden = n === 0;
+  } catch { el.hidden = true; }
+}
+
+// ---------- 등록 · 정보 수정 (관리자) ----------
+const codeField = (value, { hint }) => `
+  <label><span>코드 <small class="muted">(QR 라벨의 값)</small></span>
+    <div class="row"><input name="code" value="${esc(value || '')}" maxlength="64" autocapitalize="characters" spellcheck="false" placeholder="${hint}">
+      <button type="button" class="btn icon-only" data-code-scan title="라벨의 QR 을 찍어 값 넣기">${icon('camera', 18)}</button></div></label>`;
+function bindCodeScan(root) {
+  root.querySelector('[data-code-scan]')?.addEventListener('click', async () => {
+    const raw = await scanEquipmentLabel(); if (!raw) return;
+    root.querySelector('[name=code]').value = raw;
+    toast(`라벨 값 ${raw} 을(를) 넣었습니다.`);
+  });
+}
+
+export function openEquipmentForm(e = {}) {
+  const away = e.id && e.whereabouts !== '제자리';
+  return modal({
+    title: e.id ? '장비 정보 수정' : '새 장비 등록', submitLabel: '저장', wide: true,
+    body: `
+      <div class="grid2">
+        <label>장비명 *<input name="name" required value="${esc(e.name || '')}" placeholder="예: 원심분리기, 피펫 P200"></label>
+        ${codeField(e.code, { hint: e.id ? '' : '비워 두면 EQ-0001 처럼 자동' })}
+        <label>모델<input name="model" value="${esc(e.model || '')}"></label>
+        <label>제조사<input name="maker" value="${esc(e.maker || '')}"></label>
+        <label>시리얼 번호<input name="serial_no" value="${esc(e.serial_no || '')}"></label>
+        <label>담당자<input name="owner" value="${esc(e.owner || '')}"></label>
+        <label><span>보관위치 <small class="muted">(모르면 비워 둠)</small></span><select name="location_id" ${away ? 'disabled' : ''}>${locationOptions(e.linked_location_id ? '' : e.location_id, { blank: '위치 미지정' })}</select></label>
+        <label><span>세부 위치 <small class="muted">(글로 적기)</small></span><input name="place_note" value="${esc(e.place_note || '')}" maxlength="200" placeholder="예: 창가 쪽 실험대 왼편"></label>
+        <label><span>보관위치와 연동 <small class="muted">(냉장고처럼 이 장비가 곧 보관위치일 때)</small></span><select name="linked_location_id" ${away ? 'disabled' : ''}>${locationOptions(e.linked_location_id, { blank: '연동 안 함' })}</select></label>
+        ${e.id ? '' : `<label>처음 상태<select name="status">${options(EQ_USABLE, '정상')}</select></label>`}
+        <label>도입일<input name="acquired_on" type="date" value="${esc(String(e.acquired_on || '').slice(0, 10))}"></label>
+        <label><span>GTIN <small class="muted">(참고용 · 모르면 비워 둠)</small></span><input name="gtin" value="${esc(e.gtin || '')}" inputmode="numeric"></label>
+      </div>
+      <label>메모<input name="note" value="${esc(e.note || '')}" maxlength="500"></label>
+      <p class="hint">코드는 장비에 붙이는 QR 라벨에 담긴 값입니다. 라벨을 먼저 만들었으면 카메라 버튼으로 찍어 넣고, 아직 없으면 비워 두세요(자동 코드가 붙고, 그 값으로 라벨을 만들면 됩니다).
+        ${away ? `<br><b>${esc(e.whereabouts)}</b>인 장비라 위치는 반입(수리 완료) 처리할 때 정합니다.` : '보관위치와 연동하면 위치는 그 보관위치로 정해집니다.'}</p>`,
+    onOpen: (dlg) => {
+      bindCodeScan(dlg);
+      const loc = dlg.querySelector('[name=location_id]'), link = dlg.querySelector('[name=linked_location_id]');
+      const sync = () => { if (!away) loc.disabled = !!link.value; };
+      link.addEventListener('change', sync); sync();
+    },
+    onSubmit: (f, d) => store.api.rpc('save_equipment', { p: {
+      ...(e.id ? { id: e.id } : { status: d.status }),
+      code: d.code.trim(), name: d.name.trim(), model: d.model, maker: d.maker, serial_no: d.serial_no, owner: d.owner, gtin: d.gtin,
+      // 꺼 둔 칸(연동 중 · 반출 중)은 폼이 값을 보내지 않으므로 기존 값을 그대로 보냄
+      location_id: away ? e.location_id : d.location_id || null, linked_location_id: away ? e.linked_location_id : d.linked_location_id || null,
+      place_note: d.place_note, acquired_on: d.acquired_on, note: d.note } }),
+  });
+}
+
+// ---------- 동작 창: 바뀐 장비를 돌려줌 (취소하면 undefined) ----------
+const act = (e, action, p) => store.api.rpc('equipment_action', { p_id: e.id, p_action: action, p });
+const head = (e) => `<p><b>${esc(e.name)}</b> <span class="muted">${esc(e.code)}${eqModel(e) ? ` · ${esc(eqModel(e))}` : ''}</span><br><span class="small">현재 위치: ${eqPlace(e, { ico: false })}</span></p>`;
+const placeFields = (e, { linked = false } = {}) => (linked ? '' : `
+  <label><span>보관위치 <small class="muted">(모르면 위치 미지정)</small></span><select name="location_id">${locationOptions(e.location_id, { blank: '위치 미지정' })}</select></label>
+  <label><span>세부 위치 <small class="muted">(선택)</small></span><input name="place_note" value="${esc(e.place_note || '')}" maxlength="200" placeholder="예: 창가 쪽 실험대 왼편"></label>`);
+const noteField = (label = '메모', ph = '') => `<label><span>${label} <small class="muted">(선택)</small></span><input name="note" maxlength="300" placeholder="${ph}"></label>`;
+const dueField = '<label><span>반입 예정일 <small class="muted">(선택 · 지나면 장비 메뉴에 표시)</small></span><input name="due" type="date"></label>';
+
+export const EQ_ACTIONS = {
+  move: (e) => modal({ title: '장비 이동', submitLabel: '이동',
+    body: `${head(e)}${placeFields(e)}${noteField('사유')}`,
+    onSubmit: (f, d) => act(e, 'move', { location_id: d.location_id || null, place_note: d.place_note, note: d.note }) }),
+  out: (e) => modal({ title: '장비 반출', submitLabel: '반출',
+    body: `${head(e)}<label>반출처 * <input name="to" required maxlength="200" placeholder="어디로, 누구에게 (예: 2층 분석실 김OO)"></label>${dueField}${noteField('사유')}`,
+    onSubmit: (f, d) => act(e, 'out', { to: d.to, due: d.due, note: d.note }) }),
+  in: (e) => modal({ title: '장비 반입', submitLabel: '반입',
+    body: `${head(e)}<p class="small muted">반출처: ${esc(e.out_to)}${e.out_due ? ` · 예정일 ${esc(fmtDate(e.out_due))}` : ''}</p>
+      <p class="hint">돌아온 자리가 원래와 다르면 바꿔 주세요.</p>${placeFields(e, { linked: !!e.linked_location_id })}${noteField()}`,
+    onSubmit: (f, d) => act(e, 'in', { ...(e.linked_location_id ? {} : { location_id: d.location_id || null, place_note: d.place_note }), note: d.note }) }),
+  repair_out: (e) => modal({ title: '수리 의뢰', submitLabel: '수리 의뢰',
+    body: `${head(e)}<label>수리처 * <input name="to" required maxlength="200" placeholder="예: 제조사 AS, OO 서비스"></label>
+      <label>상태<select name="status">${options(EQ_USABLE, e.status === '정상' ? '고장' : e.status)}</select></label>${dueField}${noteField('증상', '예: 전원이 켜지지 않음')}`,
+    onSubmit: (f, d) => act(e, 'repair_out', { to: d.to, status: d.status, due: d.due, note: d.note }) }),
+  repair_in: (e) => modal({ title: '수리 완료', submitLabel: '수리 완료',
+    body: `${head(e)}<p class="small muted">수리처: ${esc(e.out_to)}</p>
+      <label>돌아온 뒤 상태<select name="status">${options(EQ_USABLE, '정상')}</select></label>${placeFields(e, { linked: !!e.linked_location_id })}${noteField('수리 내용')}`,
+    onSubmit: (f, d) => act(e, 'repair_in', { status: d.status, ...(e.linked_location_id ? {} : { location_id: d.location_id || null, place_note: d.place_note }), note: d.note }) }),
+  status: (e) => modal({ title: '상태 변경', submitLabel: '변경',
+    body: `${head(e)}<label>새 상태<select name="status">${options(EQ_USABLE.filter((s) => s !== e.status))}</select></label>${noteField('사유')}`,
+    onSubmit: (f, d) => act(e, 'status', { status: d.status, note: d.note }) }),
+  dispose: (e) => modal({ title: '장비 폐기', submitLabel: '폐기', danger: true,
+    body: `${head(e)}<p>폐기하면 목록에서 빠지고(“폐기 포함”을 켜면 보임) 이동·반출을 할 수 없습니다. 이력은 남고, 관리자가 폐기 취소할 수 있습니다.
+      ${e.linked_location_id ? '<br><b>보관위치 연동이 풀립니다.</b> 보관위치와 그 안의 재고는 그대로입니다.' : ''}</p>${noteField('사유')}`,
+    onSubmit: (f, d) => act(e, 'dispose', { note: d.note }) }),
+  restore: async (e) => ((await confirmBox('폐기 취소', `<b>${esc(e.name)}</b> (${esc(e.code)}) 을(를) 다시 “정상” 상태로 되돌릴까요?`, { label: '폐기 취소' })) ? act(e, 'restore', {}) : undefined),
+  edit: async (e) => ((await openEquipmentForm(e)) ? (await store.api.rpc('list_equipment')).find((x) => x.id === e.id) : undefined),
+};
+// 지금 상태에서 할 수 있는 동작: [키, 버튼 글자]
+export function availableActions(e, admin = isAdmin()) {
+  const a = [];
+  if (e.status === '폐기') { if (admin) a.push(['restore', '폐기 취소']); }
+  else if (e.whereabouts === '반출 중') a.push(['in', '반입']);
+  else if (e.whereabouts === '수리 의뢰 중') a.push(['repair_in', '수리 완료']);
+  else { if (!e.linked_location_id) a.push(['move', '이동']); a.push(['out', '반출'], ['repair_out', '수리 의뢰'], ['status', '상태 변경']); }
+  if (admin) { a.push(['edit', '정보 수정']); if (e.status !== '폐기') a.push(['dispose', '폐기']); }
+  return a;
+}
+
+// ---------- 상세 창 ----------
+// 동작을 하면 바뀐 내용으로 다시 열어 결과를 바로 보여 줌. 하나라도 바뀌었으면 true
+export async function showEquipment(e) {
+  let changed = false;
+  for (let cur = e; cur;) {
+    const next = await detail(cur);
+    if (!next) break;
+    changed = true; cur = next;
+  }
+  if (changed) refreshEquipmentBadge();
+  return changed;
+}
+async function detail(e) {
+  const [events, audits] = await Promise.all([
+    store.api.rpc('list_equipment_events', { p_equipment: e.id, p_limit: 200 }),
+    store.api.rpc('list_audit', { p_entity: '장비', p_entity_id: String(e.id), p_limit: 200 }).then((a) => a.filter((x) => x.action !== '등록'), () => []),
+  ]);
+  let result;
+  const info = [['모델', e.model], ['제조사', e.maker], ['시리얼', e.serial_no], ['담당자', e.owner], ['도입일', e.acquired_on ? fmtDate(e.acquired_on) : ''], ['GTIN', e.gtin]].filter(([, v]) => v);
+  await modal({
+    title: e.name, wide: true, cancelLabel: '닫기',
+    body: `
+      <div class="summary">
+        <span class="eq-code">${icon('qr', 15)} ${esc(e.code)}</span> ${eqStatusBadge(e.status)} ${eqWhereBadge(e)}<br>
+        위치: ${eqPlace(e)}
+        ${info.length ? `<br>${info.map(([k, v]) => `${k} <b>${esc(v)}</b>`).join(' · ')}` : ''}
+        ${e.note ? `<div class="muted">메모: ${esc(e.note)}</div>` : ''}
+        ${e.overdue ? '<div class="low">반입 예정일이 지났습니다. 돌아왔으면 반입(수리 완료) 처리하세요.</div>' : ''}
+      </div>
+      <div class="row eq-actions">${availableActions(e).map(([k, label]) => `<button type="button" class="btn sm ${k === 'in' || k === 'repair_in' ? 'primary' : ''}" data-eq-act="${k}">${label}</button>`).join('')}
+        ${e.linked_location_id ? `<a class="btn sm" href="#/stock?loc=${e.linked_location_id}">이 보관위치의 재고 보기</a>` : ''}</div>
+      <h4>이력</h4>
+      <ul class="timeline">${events.length ? events.map((v) => `<li><span class="dot ${EVENT_CLS[v.type] || 'gray'}"></span><div class="grow">
+          <span class="badge ${EVENT_CLS[v.type] || 'gray'}">${esc(v.type)}</span> ${[v.from_path, v.to_path].some(Boolean) ? `${esc(v.from_path)}${v.from_path && v.to_path ? ' → ' : ''}${esc(v.to_path)}` : ''}
+          ${v.detail ? `<div class="small">${esc(v.detail)}</div>` : ''}
+          <div class="muted small">${fmtDateTime(v.created_at)} · ${esc(v.user_name || '-')}</div></div></li>`).join('') : '<li class="muted">이력 없음</li>'}</ul>
+      ${audits.length ? `<details class="audit-box"><summary>정보 수정 이력 (${audits.length}건)</summary><ul class="timeline audit">${audits.map((a) => `<li><span class="dot gray"></span><div class="grow"><b>${esc(a.action)}</b>
+          ${a.detail ? `<div class="audit-detail">${esc(a.detail).replaceAll(' / ', '<br>')}</div>` : ''}<div class="muted small">${fmtDateTime(a.created_at)} · ${esc(a.user_name || '-')}</div></div></li>`).join('')}</ul></details>` : ''}`,
+    onOpen: (dlg) => {
+      dlg.querySelector('.eq-actions').addEventListener('click', async (ev) => {
+        const b = ev.target.closest('[data-eq-act]'); if (!b) return;
+        const r = await EQ_ACTIONS[b.dataset.eqAct](e);
+        if (r) { result = r; dlg.close(); }
+      });
+    },
+  });
+  return result;
+}
+
+// ---------- QR 스캔 ----------
+// 라벨의 QR 을 찍어 그 값(앞뒤 빈칸 제거)을 돌려줌
+export async function scanEquipmentLabel() {
+  const raw = await scanWithCamera({ title: '장비 QR 스캔', hint: '장비에 붙인 QR 라벨을 네모 안에 맞춰 주세요.' });
+  return raw ? String(raw).trim() : '';
+}
+// 찍은 값(또는 직접 넣은 값)의 장비를 엶. 등록되지 않은 값이면 관리자는 새로 등록하거나 기존 장비에 연결. 바뀐 것이 있으면 true
+export async function openByCode(code) {
+  code = String(code || '').trim();
+  if (!code) return false;
+  const e = await store.api.rpc('find_equipment', { p_code: code });
+  if (e) return showEquipment(e);
+  if (!isAdmin()) { toast(`등록되지 않은 장비 코드입니다: ${code}. 관리자에게 등록을 요청하세요.`, 'error'); return false; }
+  const list = (await store.api.rpc('list_equipment')).filter((x) => x.status !== '폐기');
+  const how = await modal({ title: '등록되지 않은 라벨', submitLabel: '다음',
+    body: `<p>라벨 값 <b>${esc(code)}</b> 은(는) 아직 어느 장비에도 지정되지 않았습니다.</p>
+      <div class="choice">
+        <label class="radio"><input type="radio" name="how" value="new" checked> <span><b>새 장비로 등록</b><br><small class="muted">이 값을 코드로 넣어 둡니다</small></span></label>
+        <label class="radio"><input type="radio" name="how" value="link" ${list.length ? '' : 'disabled'}> <span><b>등록된 장비에 연결</b><br><small class="muted">그 장비의 코드를 이 값으로 바꿉니다</small></span></label>
+      </div>
+      <label><span>연결할 장비 <small class="muted">(“등록된 장비에 연결”일 때)</small></span><select name="target"><option value="">고르세요</option>${list.map((x) => `<option value="${x.id}">${esc(x.name)}${eqModel(x) ? ` · ${esc(eqModel(x))}` : ''} — ${esc(x.code)}${x.location_path ? ` · ${esc(x.location_path)}` : ''}</option>`).join('')}</select></label>`,
+    onSubmit: async (f, d) => {
+      if (d.how === 'new') return 'new';
+      const t = list.find((x) => String(x.id) === d.target);
+      if (!t) throw new Error('연결할 장비를 고르세요.');
+      // 코드만 바꿈: 나머지 값은 그대로 보냄
+      await store.api.rpc('save_equipment', { p: { id: t.id, code, name: t.name, model: t.model, maker: t.maker, serial_no: t.serial_no, owner: t.owner, gtin: t.gtin,
+        location_id: t.location_id, linked_location_id: t.linked_location_id, place_note: t.place_note, acquired_on: t.acquired_on || '', note: t.note } });
+      toast(`${t.name} 의 코드를 ${t.code} → ${code} (으)로 바꿨습니다.`);
+      return 'linked';
+    } });
+  if (how === 'new') return !!(await openEquipmentForm({ code }));
+  return how === 'linked';
+}
+export async function scanEquipment() {
+  const code = await scanEquipmentLabel();
+  return code ? openByCode(code) : false;
+}

@@ -2,6 +2,7 @@
 import { store, categoryNames, esc, fmtQty, fmtDate, fmtDateTime, refreshAlertBadge, warnDays, isAutoCat } from '../ui.js';
 import { icon } from '../icons.js';
 import { openFefoIssue, scanAndIssue } from '../actions.js';
+import { equipmentReady, equipmentCounts } from '../equipment.js';
 
 export const TYPE_COLOR = { 입고: 'green', 출고: 'blue', 이동: 'gray', 소분: 'purple', 상태변경: 'gray', 실사조정: 'orange', 폐기: 'red' };
 
@@ -12,6 +13,7 @@ export async function render(root) {
   ]);
   // 중복 의심 제품 묶음 수 (관리자만. 이전 DB 등으로 못 불러오면 표시하지 않음)
   const dupGroups = store.me.role === 'admin' ? await store.api.rpc('merge_candidates').then((c) => new Set(c.filter((g) => !g.dismissed).map((g) => g.ids.join(','))).size, () => 0) : 0;
+  const eqc = equipmentReady() ? await store.api.rpc('list_equipment').then(equipmentCounts, () => null) : null;   // 장비: 자리를 비운 것만 알림
   if (!root.isConnected) return;   // 불러오는 사이 다른 화면으로 이동함
   const alertsFailed = alertsRaw === null;   // 경고를 불러오지 못함 ("경고 없음"으로 보이면 안 됨)
   const alerts = alertsRaw || [];
@@ -54,6 +56,7 @@ export async function render(root) {
       <a class="btn" href="#/excel">${icon('sheet', 16)} 엑셀 일괄등록</a>
     </div>
     ${todo.length ? `<p class="todo-note small">${icon('clipboard', 14)} <b>정리 필요</b> ${todo.map(([n, href, label, u]) => `<a href="${href}">${label} ${n}${u}</a>`).join(' · ')} <span class="muted">— 급하지 않습니다. 알게 될 때 채워 넣으세요.</span></p>` : ''}
+    ${eqc && (eqc.out || eqc.repair) ? `<p class="todo-note small">${icon('equip', 14)} <b>장비</b> <a href="#/equipment">반출 중 ${eqc.out}대 · 수리 의뢰 중 ${eqc.repair}대</a>${eqc.overdue ? ` · <a href="#/equipment" class="low">반입 예정일 지남 ${eqc.overdue}대</a>` : ''}</p>` : ''}
     <div class="cols">
       <section class="card">
         <div class="card-head"><h3>최근 기록</h3><a href="#/history" class="more">전체 보기 ${icon('arrowRight', 14)}</a></div>
