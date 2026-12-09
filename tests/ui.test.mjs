@@ -53,7 +53,8 @@ test('수량 단위: 표에서는 단위를 따로 감싸 숫자 끝을 맞추�
   const p = { unit: 'kit', total: 3, available: 1, incoming: 2 };
   const cell = stockText(p, { table: true });
   assert.ok(cell.startsWith('<span class="qu"><b>1</b> <span class="qu-u">kit</span></span><div class="qu-extra">'));
-  assert.match(cell, /\(총 3\).*입고 예정 2/);
+  assert.match(cell, /총 3<\/span> <span class="qu-u"><\/span>.*입고 예정 2<\/span> <span class="qu-u"><\/span>/, '아랫줄도 빈 단위 칸을 두어 숫자 끝을 윗줄과 맞춤');
+  assert.ok(!cell.includes('(총'), '표에서는 괄호 없이');
   assert.equal(stockText({ unit: 'kit', total: 3, available: 3 }, { table: true }), '<span class="qu"><b>3</b> <span class="qu-u">kit</span></span>');
   assert.ok(stockText(p).startsWith('<b>1</b> kit '), '표 밖(문장 속)에서는 예전처럼 한 줄');
 });

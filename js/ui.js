@@ -51,9 +51,17 @@ export function alignUnits(root = document) {
 export function stockText(p, { incoming = true, table = false } = {}) {
   const avail = availableOf(p), total = Number(p.total ?? avail);
   const extra = [];
-  if (Math.abs(total - avail) > 1e-9) extra.push(`<span class="muted small" title="만료·보류·폐기대기를 포함한 실제 보관량">(총 ${fmtQty(total)})</span>`);
-  if (incoming && Number(p.incoming) > 0) extra.push(`<span class="badge blue" title="주문중인 주문의 남은 수량">입고 예정 ${fmtQty(p.incoming)}</span>`);
-  if (table) return `${qtyUnit(avail, p.unit)}${extra.length ? `<div class="qu-extra">${extra.join(' ')}</div>` : ''}`;
+  const hasTotal = Math.abs(total - avail) > 1e-9, hasIn = incoming && Number(p.incoming) > 0;
+  const totalTip = '만료·보류·폐기대기를 포함한 실제 보관량', inBadge = hasIn ? `<span class="badge blue" title="주문중인 주문의 남은 수량">입고 예정 ${fmtQty(p.incoming)}</span>` : '';
+  if (table) {
+    // 아랫줄도 윗줄과 같은 모양(내용 + 빈칸 + 빈 단위 칸)으로 두어, 숫자 끝이 윗줄 숫자 끝과 같은 자리에 오게 한다
+    const line = (inner) => `<div class="qu-extra"><span class="qu">${inner} <span class="qu-u"></span></span></div>`;
+    return qtyUnit(avail, p.unit)
+      + (hasTotal ? line(`<span class="muted small" title="${totalTip}">총 ${fmtQty(total)}</span>`) : '')
+      + (hasIn ? line(inBadge) : '');
+  }
+  if (hasTotal) extra.push(`<span class="muted small" title="${totalTip}">(총 ${fmtQty(total)})</span>`);
+  if (hasIn) extra.push(inBadge);
   return [`<b>${fmtQty(avail)}</b> ${esc(p.unit)}`, ...extra].join(' ');
 }
 export function fmtDateTime(d) {
