@@ -407,7 +407,7 @@ test('장비 엑셀: 양식(장비명만 필수, 드롭다운, 맑은 고딕) ·
   assert.equal(list.length, 3);
   const outRow = list.find((r) => r.소재 === '반출 중');
   assert.deepEqual([outRow.코드, outRow.보관위치, outRow['반출처 · 수리처']], ['EQ-0001', '상온 선반', '2층']);
-  assert.deepEqual(rowsOf(lw.getWorksheet('장비 모델별')).map((r) => [r.모델, r.제조사, r.장비명, r.대수, r['자리 비움']]), [['P200', 'Gilson', '피펫 P200', 2, 1]], '폐기한 장비는 대수에서 빠짐');
+  assert.deepEqual(rowsOf(lw.getWorksheet('장비 모델별')).map((r) => [r.모델, r.제조사, r.장비명, r.대수, r['반출·수리 중']]), [['P200', 'Gilson', '피펫 P200', 2, 1]], '폐기한 장비는 대수에서 빠짐');
   assert.ok(rowsOf(lw.getWorksheet('장비 이력')).some((r) => r.구분 === '반출' && r.이후 === '2층'));
   await x.exportLabelCodes();
   const lab = (await open('장비_라벨용_코드_')).worksheets[0];
@@ -509,7 +509,7 @@ test('장비 실사 화면의 판단: 대상 장비, 찍은 코드 분류, 보�
   assert.equal(x.equipmentRows(list).find((r) => r.코드 === 'CT-B')['소재 확인'], '필요 (없음)');
   const sheets = x.equipmentSheets(list, [], await t.rpc('list_equipment_counts'));
   const cs = sheets.find((sh) => sh.name === '장비 실사');
-  assert.deepEqual([cs.rows[0].위치, cs.rows[0].확인, cs.rows[0]['못 찾음'], cs.rows[0]['자리 비움'], cs.rows[0]['다른 위치에서']], ['장비실', 1, 1, 1, 1]);
+  assert.deepEqual([cs.rows[0].위치, cs.rows[0].확인, cs.rows[0]['못 찾음'], cs.rows[0]['반출·수리 중'], cs.rows[0]['다른 위치에서']], ['장비실', 1, 1, 1, 1]);
 });
 
 test('장비 코드 칸: 입력하는 동안 겹침 · 바코드 형식 · 제품 Cat# 를 알려 줌 (DB 와 같은 규칙), 자기 자신의 코드는 문제 아님', async () => {

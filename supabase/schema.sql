@@ -564,7 +564,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 10 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 11 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -2588,11 +2588,23 @@ create table if not exists public.equipment_count_items (
   equipment_id  bigint not null references public.equipment(id),
   code          text not null default '',
   name          text not null default '',
-  result        text not null check (result in ('확인','못 찾음','자리 비움','다른 위치에서 발견')),
+  result        text not null check (result in ('확인','못 찾음','반출·수리 중','다른 위치에서 발견')),
   place         text not null default '',     -- 실사 전 장부의 위치
   note          text not null default ''
 );
 create index if not exists equipment_count_items_count_idx on public.equipment_count_items (count_id);
+-- 실사 결과의 용어 변경: '자리 비움' → '반출·수리 중' (DB 버전 11). 이미 저장된 기록도 새 용어로 바꿈.
+-- 기록은 수정할 수 없게 막혀 있으므로 이 작업 동안만 잠시 풀고, 바꿀 것이 없으면 아무것도 하지 않음
+alter table public.equipment_count_items drop constraint if exists equipment_count_items_result_check;
+do $$ begin
+  if exists (select 1 from public.equipment_count_items where result = '자리 비움') then
+    alter table public.equipment_count_items disable trigger user;
+    update public.equipment_count_items set result = '반출·수리 중' where result = '자리 비움';
+    alter table public.equipment_count_items enable trigger user;
+  end if;
+end $$;
+alter table public.equipment_count_items add constraint equipment_count_items_result_check
+  check (result in ('확인','못 찾음','반출·수리 중','다른 위치에서 발견'));
 alter table public.equipment_count_items enable row level security;
 drop trigger if exists equipment_counts_immutable on public.equipment_counts;
 create trigger equipment_counts_immutable before update or delete on public.equipment_counts
@@ -2625,7 +2637,7 @@ begin
     select * into e from public.equipment where id = (it->>'equipment_id')::bigint for update;
     if e.id is null then raise exception '장비를 찾을 수 없습니다 (id %).', it->>'equipment_id'; end if;
     v_note := trim(coalesce(it->>'note', ''));
-    v_result := case it->>'result' when 'found' then '확인' when 'missing' then '못 찾음' when 'away' then '자리 비움' end;
+    v_result := case it->>'result' when 'found' then '확인' when 'missing' then '못 찾음' when 'away' then '반출·수리 중' end;
     if v_result is null then raise exception '실사 결과가 올바르지 않습니다: %', it->>'result'; end if;
     if e.status = '폐기' then raise exception '폐기된 장비는 실사 대상이 아닙니다: % (%)', e.name, e.code; end if;
     insert into public.equipment_count_items(count_id, equipment_id, code, name, result, place, note)
@@ -2642,7 +2654,7 @@ begin
           perform public._equipment_event(e.id, '소재 확인 필요', '', '', concat_ws(' · ', '장비 실사에서 찾지 못함 (' || v_label || ')', nullif(v_note, '')));
         end if;
       end if;
-    end if;   -- '자리 비움'(반출 · 수리 중)은 기록만 남김
+    end if;   -- '반출·수리 중'(반출 · 수리 중)은 기록만 남김
   end loop;
 
   for it in select * from jsonb_array_elements(coalesce(p->'extras', '[]')) loop
@@ -2673,7 +2685,7 @@ begin
   return coalesce((
     select jsonb_agg(x order by (x->>'id')::bigint desc) from (
       select jsonb_build_object('id', c.id, 'created_at', c.created_at, 'location_id', c.location_id, 'location', c.location_label, 'note', c.note,
-               'found', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '확인'), 'missing', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '못 찾음'), 'away', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '자리 비움'), 'extra', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '다른 위치에서 발견'),
+               'found', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '확인'), 'missing', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '못 찾음'), 'away', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '반출·수리 중'), 'extra', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '다른 위치에서 발견'),
                'user_name', (select name from public.profiles where id = c.user_id)) as x
       from public.equipment_counts c order by c.id desc limit greatest(1, least(coalesce(p_limit, 200), 100000))
     ) q), '[]');
@@ -2684,10 +2696,10 @@ language plpgsql stable security definer set search_path = public as $$
 begin
   perform public._me();
   return (select jsonb_build_object('id', c.id, 'created_at', c.created_at, 'location', c.location_label, 'note', c.note,
-            'found', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '확인'), 'missing', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '못 찾음'), 'away', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '자리 비움'), 'extra', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '다른 위치에서 발견'),
+            'found', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '확인'), 'missing', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '못 찾음'), 'away', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '반출·수리 중'), 'extra', (select count(*) from public.equipment_count_items i where i.count_id = c.id and i.result = '다른 위치에서 발견'),
             'user_name', (select name from public.profiles where id = c.user_id),
             'items', coalesce((select jsonb_agg(jsonb_build_object('equipment_id', i.equipment_id, 'code', i.code, 'name', i.name, 'result', i.result, 'place', i.place, 'note', i.note)
-                                order by case i.result when '못 찾음' then 1 when '다른 위치에서 발견' then 2 when '자리 비움' then 3 else 4 end, i.name, i.code)
+                                order by case i.result when '못 찾음' then 1 when '다른 위치에서 발견' then 2 when '반출·수리 중' then 3 else 4 end, i.name, i.code)
                                from public.equipment_count_items i where i.count_id = c.id), '[]'))
           from public.equipment_counts c where c.id = p_id);
 end $$;

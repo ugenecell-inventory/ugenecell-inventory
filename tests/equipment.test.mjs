@@ -191,7 +191,7 @@ test('장비 엑셀 일괄등록: 오류 줄만 빼고 등록, 줄 번호와 사
   assert.equal(ev[0].detail, '엑셀 일괄등록');
 });
 
-test('장비 실사: 확인 · 못 찾음(소재 확인 필요 표시) · 자리 비움 · 다른 위치에서 발견(옮기기), 두 번 보내도 한 번만, 기록은 불변', async () => {
+test('장비 실사: 확인 · 못 찾음(소재 확인 필요 표시) · 반출·수리 중 · 다른 위치에서 발견(옮기기), 두 번 보내도 한 번만, 기록은 불변', async () => {
   const t = await setupDb();
   const lab = await t.loc('실험실'); const bench = await t.loc('실험실 > 실험대'); const other = await t.loc('분석실');
   const mk = (p) => t.rpc('save_equipment', { p }).then(Number);
@@ -217,7 +217,7 @@ test('장비 실사: 확인 · 못 찾음(소재 확인 필요 표시) · 자리
   const list = await t.rpc('list_equipment_counts');
   assert.deepEqual([list[0].location, list[0].found, list[0].missing, list[0].away, list[0].extra, list[0].user_name, list[0].note], ['실험실', 1, 1, 1, 3, '연구원', '분기 실사']);
   const det = await t.rpc('get_equipment_count', { p_id: id });
-  assert.deepEqual(det.items.map((i) => [i.name, i.result]), [['볼텍스', '못 찾음'], ['냉장고', '다른 위치에서 발견'], ['저울', '다른 위치에서 발견'], ['히팅블록', '다른 위치에서 발견'], ['피펫', '자리 비움'], ['원심분리기', '확인']]);
+  assert.deepEqual(det.items.map((i) => [i.name, i.result]), [['볼텍스', '못 찾음'], ['냉장고', '다른 위치에서 발견'], ['저울', '다른 위치에서 발견'], ['히팅블록', '다른 위치에서 발견'], ['피펫', '반출·수리 중'], ['원심분리기', '확인']]);
   assert.equal(det.items[0].place, '실험실 > 실험대'); assert.equal(det.items[0].note, '실험대에 없음');
 
   // 못 찾은 장비: 표시가 붙고 이력에 남음

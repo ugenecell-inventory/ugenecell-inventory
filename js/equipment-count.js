@@ -1,5 +1,5 @@
 // 장비 실사: 위치를 골라 그 자리에 있어야 할 장비를 하나씩 확인 (QR 라벨을 찍거나 직접 체크)
-// 수량을 세지 않는다. 결과는 확인 / 못 찾음 / 자리 비움(반출 · 수리 중) / 다른 위치에서 발견.
+// 수량을 세지 않는다. 결과는 확인 / 못 찾음 / 반출·수리 중(자리에 없는 것이 정상) / 다른 위치에서 발견.
 // 못 찾은 장비에는 "소재 확인 필요" 표시가 붙고, 진행 상황은 이 기기에 저장된다.
 import { store, esc, $, fmtDate, fmtDateTime, daysUntil, locationTree, descendantIds, locationPath, locationIcon, modal, toast, confirmBox, refreshBootstrap } from './ui.js';
 import { icon } from './icons.js';
@@ -7,7 +7,7 @@ import { scanContinuous } from './scanner.js';
 import { equipmentReady, eqModel, eqPlace, eqStatusBadge, eqWhereBadge, moveBlocked, refreshEquipmentBadge } from './equipment.js';
 
 export const EQ_COUNT_SCHEMA = 9;   // 장비 실사가 들어간 DB 버전
-const RESULT_CLS = { 확인: 'green', '못 찾음': 'red', '자리 비움': 'blue', '다른 위치에서 발견': 'orange' };
+const RESULT_CLS = { 확인: 'green', '못 찾음': 'red', '반출·수리 중': 'blue', '다른 위치에서 발견': 'orange' };
 const draftKey = () => `eq-count-draft:${store.me?.id || ''}`;
 const newToken = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 const loadDraft = () => { try { return JSON.parse(localStorage.getItem(draftKey()) || 'null'); } catch { return null; } };
@@ -100,7 +100,7 @@ async function start(root) {
     <section class="card">
       <h3>최근 장비 실사</h3>
       <div class="table-wrap"><table class="table compact" id="ec-hist">
-        <thead><tr><th>일시</th><th>위치</th><th class="num">확인</th><th class="num">못 찾음</th><th class="num">자리 비움</th><th class="num">다른 위치에서</th><th>사용자</th><th>메모</th></tr></thead>
+        <thead><tr><th>일시</th><th>위치</th><th class="num">확인</th><th class="num">못 찾음</th><th class="num">반출·수리 중</th><th class="num">다른 위치에서</th><th>사용자</th><th>메모</th></tr></thead>
         <tbody>${history.length ? history.map((h) => `<tr class="clickable" data-id="${h.id}">
           <td class="small">${fmtDateTime(h.created_at)}</td><td>${esc(h.location)}</td><td class="num">${h.found}</td>
           <td class="num ${h.missing ? 'low' : ''}">${h.missing || ''}</td><td class="num">${h.away || ''}</td><td class="num">${h.extra || ''}</td>
@@ -139,7 +139,7 @@ async function counting(root, d) {
   const expectedIds = new Set(expected.map((e) => e.id));
   // 그 사이 이 자리 장비가 되었거나 폐기된 것은 "다른 위치에서 발견"에서 뺌
   for (const id of Object.keys(d.extras)) { const e = byId.get(Number(id)); if (!e || e.status === '폐기' || expectedIds.has(e.id)) delete d.extras[id]; }
-  // 반출 · 수리 중인 장비는 자리에 없는 것이 정상: 처음에 "자리 비움"으로 표시해 둠 (실제로 있으면 "확인"으로 바꿈)
+  // 반출 · 수리 중인 장비는 자리에 없는 것이 정상: 처음에 "반출·수리 중"으로 표시해 둠 (실제로 있으면 "확인"으로 바꿈)
   for (const e of expected) if (!d.marks[e.id] && e.whereabouts !== '제자리') d.marks[e.id] = { r: 'away' };
   saveDraft(d);
 
@@ -151,13 +151,13 @@ async function counting(root, d) {
         <div class="muted small">${[eqModel(e), e.serial_no ? `S/N ${e.serial_no}` : ''].filter(Boolean).map(esc).join(' · ')}</div>
         <div class="small">${eqPlace(e)}</div>
         ${m.r === 'missing' ? `<input class="sm-input ec-note" maxlength="200" placeholder="메모 (선택) 예: 지난주부터 안 보임" value="${esc(m.note || '')}">` : ''}</div>
-      <div class="row">${btn('found', '확인', 'primary')}${btn('missing', '못 찾음', 'danger')}${e.whereabouts !== '제자리' ? btn('away', '자리 비움', 'primary') : ''}</div>
+      <div class="row">${btn('found', '확인', 'primary')}${btn('missing', '못 찾음', 'danger')}${e.whereabouts !== '제자리' ? btn('away', '반출·수리 중', 'primary') : ''}</div>
     </div>`;
   };
   const draw = () => {
     if (!root.isConnected) return;
     const s = countSummary(d, expected);
-    $('#ec-prog', root).innerHTML = `확인 <b>${s.found}</b> · 못 찾음 <b class="${s.missing ? 'low' : ''}">${s.missing}</b>${s.away ? ` · 자리 비움 <b>${s.away}</b>` : ''} · 남음 <b>${s.left}</b> / ${s.total}대${s.extra ? ` · 다른 위치에서 발견 <b>${s.extra}</b>` : ''}`;
+    $('#ec-prog', root).innerHTML = `확인 <b>${s.found}</b> · 못 찾음 <b class="${s.missing ? 'low' : ''}">${s.missing}</b>${s.away ? ` · 반출·수리 중 <b>${s.away}</b>` : ''} · 남음 <b>${s.left}</b> / ${s.total}대${s.extra ? ` · 다른 위치에서 발견 <b>${s.extra}</b>` : ''}`;
     $('#ec-list', root).innerHTML = expected.length ? expected.map(item).join('') : '<p class="muted">이 위치로 되어 있는 장비가 없습니다. 여기서 발견한 장비의 라벨을 찍으면 아래에 추가됩니다.</p>';
     const ex = Object.keys(d.extras).map((id) => byId.get(Number(id))).filter(Boolean);
     $('#ec-extra', root).innerHTML = ex.length || d.unknown.length ? `
@@ -241,7 +241,7 @@ async function counting(root, d) {
     if (!s.total && !s.extra) { toast('확인한 장비가 없습니다.', 'error'); return; }
     const moves = Object.values(d.extras).filter((x) => x.move).length;
     const ok = await modal({ title: '장비 실사 완료', submitLabel: '완료',
-      body: `<p><b>${esc(targetLabel(d.target))}</b><br>확인 ${s.found}대 · 못 찾음 <b class="${s.missing ? 'low' : ''}">${s.missing}대</b>${s.away ? ` · 자리 비움 ${s.away}대` : ''}${s.extra ? ` · 다른 위치에서 발견 ${s.extra}대${moves ? ` (${moves}대는 이 위치로 옮김)` : ''}` : ''}</p>
+      body: `<p><b>${esc(targetLabel(d.target))}</b><br>확인 ${s.found}대 · 못 찾음 <b class="${s.missing ? 'low' : ''}">${s.missing}대</b>${s.away ? ` · 반출·수리 중 ${s.away}대` : ''}${s.extra ? ` · 다른 위치에서 발견 ${s.extra}대${moves ? ` (${moves}대는 이 위치로 옮김)` : ''}` : ''}</p>
         ${s.missing ? '<p class="hint">못 찾은 장비에는 <b>소재 확인 필요</b> 표시가 붙습니다. 나중에 찾으면 장비 창에서 “소재 확인됨” 또는 “이동”으로 풀 수 있습니다.</p>' : ''}
         <label><span>메모 <small class="muted">(선택)</small></span><input name="note" maxlength="300" value="${esc(d.note || '')}" placeholder="예: 분기 정기 실사"></label>`,
       onSubmit: async (f, data) => { d.note = data.note; saveDraft(d); await store.api.rpc('submit_equipment_count', { p: countPayload(d, expected).payload }); return true; } });

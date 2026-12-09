@@ -129,7 +129,7 @@ export async function render(root) {
           <td class="card-title"><div class="pname"><span class="caret">${open ? '▾' : '▸'}</span> ${esc(g.label)}</div>${g.sub ? `<div class="muted small">${esc(g.sub)}</div>` : ''}</td>
           <td data-label="위치" class="small">${state.view === 'location' ? '' : `${esc(locs.slice(0, 2).join(', '))}${locs.length > 2 ? ` 외 ${locs.length - 2}곳` : ''}`}</td>
           <td data-label="담당자" class="small muted">${esc([...new Set(g.items.map((e) => e.owner).filter(Boolean))].slice(0, 3).join(', '))}</td>
-          <td data-label="상태">${st.map(([s, n]) => `${eqStatusBadge(s)}<span class="small muted"> ${n}</span>`).join(' ')}${away ? ` <span class="badge blue">자리 비움 ${away}</span>` : ''}</td>
+          <td data-label="상태">${st.map(([s, n]) => `${eqStatusBadge(s)}<span class="small muted"> ${n}</span>`).join(' ')}${away ? ` <span class="badge blue">반출·수리 중 ${away}</span>` : ''}</td>
           <td></td>
         </tr>${open ? g.items.map((e) => row(e, true)).join('') : ''}`;
     }).join('');
