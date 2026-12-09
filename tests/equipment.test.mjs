@@ -257,3 +257,72 @@ test('장비 실사: 확인 · 못 찾음(소재 확인 필요 표시) · 반출
   await rejects(t.rpc('list_equipment_counts'), /승인 대기/);
   await rejects(t.rpc('submit_equipment_count', { p: { items: [{ equipment_id: a, result: 'found' }] } }), /승인 대기/);
 });
+
+test('시리얼 중복: 같은 모델에 같은 시리얼이 이미 있으면 등록 · 수정 · 엑셀 모두 막음 (시리얼을 비운 장비와 다른 모델은 허용)', async () => {
+  const t = await setupDb();
+  const a = await t.rpc('save_equipment', { p: { name: '피펫 (A1)', model: 'P200', serial_no: 'SN-001' } });
+  await rejects(t.rpc('save_equipment', { p: { name: '피펫 (A2)', model: 'p200 ', serial_no: ' sn-001' } }), /시리얼 "sn-001" 은\(는\) 같은 모델의 장비 "피펫 \(A1\) \(EQ-0001\)" 에 이미 등록/);
+  const b = await t.rpc('save_equipment', { p: { name: '피펫 (A2)', model: 'P20', serial_no: 'SN-001' } });   // 모델이 다르면 가능
+  await t.rpc('save_equipment', { p: { name: '피펫 (A3)', model: 'P200' } });                                 // 시리얼이 없으면 검사하지 않음
+  await t.rpc('save_equipment', { p: { name: '피펫 (A4)', model: 'P200' } });
+  await t.rpc('save_equipment', { p: { id: a, name: '피펫 (A1)', model: 'P200', serial_no: 'SN-001', owner: '김' } });   // 자기 자신은 문제 아님
+  await rejects(t.rpc('save_equipment', { p: { id: b, name: '피펫 (A2)', model: 'P200', serial_no: 'SN-001' } }), /같은 모델의 장비/);
+  const res = await t.rpc('import_equipment', { p_rows: [{ _row: 2, name: '피펫', model: 'P200', serial_no: 'SN-001' }, { _row: 3, name: '피펫', model: 'P200', serial_no: 'SN-002' },
+    { _row: 4, name: '피펫', model: 'P200', serial_no: 'SN-002' }] });
+  assert.equal(res.ok, 1); assert.deepEqual(res.errors.map((x) => x.row), [2, 4], '이미 있는 것과 같은 파일 안에서 겹친 것 모두 빠짐');
+});
+
+test('장비 일괄 수정: 보낸 항목만 바꾸고, 위치 · 상태는 이력에 남고, 안 되는 줄은 사유와 함께 돌려주며 나머지는 반영', async () => {
+  const t = await setupDb();
+  const room = await t.loc('실험실'); const shelf = await t.loc('실험실 > 선반'); const fz = await t.loc('냉동고');
+  const mk = (p) => t.rpc('save_equipment', { p }).then(Number);
+  const a = await mk({ name: 'A', model: 'M1', maker: 'X', serial_no: 'S1', owner: '김', location_id: room });
+  const b = await mk({ name: 'B', model: 'M1', serial_no: 'S2', owner: '김', location_id: room, place_note: '창가' });
+  const c = await mk({ name: 'C', owner: '김', location_id: room });
+  const linked = await mk({ name: '냉동고', linked_location_id: fz });
+  const gone = await mk({ name: '폐기품' });
+  await t.rpc('equipment_action', { p_id: c, p_action: 'out', p: { to: '2층' } });
+  await t.rpc('equipment_action', { p_id: gone, p_action: 'dispose', p: {} });
+
+  // 담당자를 한꺼번에: 반출 중이어도 정보는 바꿀 수 있음. 같은 값이면 바뀐 것으로 세지 않음
+  let res = await t.rpc('update_equipment_bulk', { p_rows: [{ id: a, owner: '이' }, { id: b, owner: '이' }, { id: c, owner: '이' }, { id: linked, owner: '' }, { id: gone, owner: '이' }, { id: 999999, owner: '이' }] });
+  assert.equal(res.rows, 6); assert.equal(res.changed, 3);
+  assert.deepEqual(res.errors.map((x) => [x.name, x.message]), [['폐기품', '폐기된 장비입니다.'], [null, '장비를 찾을 수 없습니다.']]);
+  assert.deepEqual((await t.rpc('list_equipment')).filter((e) => [a, b, c].includes(e.id)).map((e) => e.owner), ['이', '이', '이']);
+  const au = await t.rpc('list_audit', { p_entity: '장비', p_entity_id: String(a) });
+  assert.match(au[0].detail, /담당자: 김 → 이 \/ \(일괄 수정\)/);
+  assert.equal((await eq(t, a)).serial_no, 'S1', '보내지 않은 항목은 그대로');
+
+  // 위치를 한꺼번에: 이동 이력이 남고, 옮길 수 없는 장비(반출 중 · 보관위치 연동)는 사유와 함께 빠짐
+  res = await t.rpc('update_equipment_bulk', { p_rows: [a, b, c, linked].map((id) => ({ id, location_id: shelf, place_note: '' })) });
+  assert.equal(res.changed, 2);
+  assert.deepEqual(res.errors.map((x) => [x.code, x.message.slice(0, 12)]), [['EQ-0003', '반출 중 인 장비입니다'], ['EQ-0004', '보관위치와 연동된 장비']]);
+  assert.deepEqual([(await eq(t, a)).location_id, (await eq(t, b)).location_id, (await eq(t, b)).place_note, (await eq(t, c)).location_id], [shelf, shelf, '', room]);
+  const ev = await t.rpc('list_equipment_events', { p_equipment: b });
+  assert.deepEqual([ev[0].type, ev[0].from_path, ev[0].to_path, ev[0].detail], ['이동', '실험실 · 창가', '실험실 > 선반', '일괄 수정']);
+  // 세부 위치만 보내면 보관위치는 그대로
+  await t.rpc('update_equipment_bulk', { p_rows: [{ id: a, place_note: '2단' }] });
+  assert.deepEqual([(await eq(t, a)).location_id, (await eq(t, a)).place_note], [shelf, '2단']);
+
+  // 상태를 한꺼번에: 폐기는 여기서 못 함
+  res = await t.rpc('update_equipment_bulk', { p_rows: [{ id: a, status: '점검 필요' }, { id: b, status: '정상' }, { id: c, status: '폐기' }] });
+  assert.equal(res.changed, 1); assert.match(res.errors[0].message, /쓸 수 없습니다/);
+  assert.equal((await eq(t, a)).status, '점검 필요');
+  assert.equal((await events(t, a))[0], '상태 변경');
+
+  // 칸에서 고치기: 여러 항목을 한 줄에. 장비명은 비울 수 없고, 같은 모델의 같은 시리얼은 막음. 한 줄 안에서는 전부 되거나 전부 안 됨
+  res = await t.rpc('update_equipment_bulk', { p_rows: [{ id: a, name: 'A2', model: 'M2', note: '메모' }, { id: b, name: ' ' }, { id: b, serial_no: 'S1', model: 'M2', location_id: room }] });
+  assert.equal(res.changed, 1);
+  assert.deepEqual(res.errors.map((x) => x.message.slice(0, 10)), ['장비명은 비울 수 ', '시리얼 "S1" 은']);
+  assert.deepEqual([(await eq(t, a)).name, (await eq(t, a)).model, (await eq(t, a)).note], ['A2', 'M2', '메모']);
+  assert.deepEqual([(await eq(t, b)).name, (await eq(t, b)).serial_no, (await eq(t, b)).location_id], ['B', 'S2', shelf], '오류가 난 줄은 위치까지 포함해 아무것도 바뀌지 않음');
+
+  // 권한: 일반 사용자는 위치 · 상태만. 승인 대기는 불가
+  t.as('member');
+  res = await t.rpc('update_equipment_bulk', { p_rows: [{ id: a, owner: '박' }, { id: b, location_id: room, status: '고장' }, { id: a, owner: '이', status: '정상' }] });
+  assert.equal(res.changed, 2);
+  assert.deepEqual(res.errors.map((x) => x.message.slice(0, 5)), ['장비 정보']);
+  assert.deepEqual([(await eq(t, b)).location_id, (await eq(t, b)).status, (await eq(t, a)).status, (await eq(t, a)).owner], [room, '고장', '정상', '이'], '값이 그대로인 정보 항목은 권한 검사에 걸리지 않음');
+  t.as('pending');
+  await rejects(t.rpc('update_equipment_bulk', { p_rows: [{ id: a, status: '고장' }] }), /승인 대기/);
+});

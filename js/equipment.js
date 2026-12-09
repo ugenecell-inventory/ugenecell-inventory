@@ -99,6 +99,38 @@ export function moveBlocked(e) {
   return '';
 }
 
+// ---------- 일괄 수정 ----------
+// 목록의 칸에서 바로 고칠 수 있는 항목 (코드 · 상태 · 보관위치는 칸에서 고치지 않음)
+export const BULK_INLINE = { name: '장비명', model: '모델', maker: '제조사', serial_no: '시리얼', owner: '담당자', place_note: '세부 위치' };
+// 여러 대를 골라 같은 값으로 바꿀 수 있는 항목. admin: 관리자만
+export const BULK_SET = [['owner', '담당자', true], ['location', '보관위치', false], ['status', '상태', false], ['model', '모델', true], ['maker', '제조사', true]];
+// 칸에서 고친 내용(edits: Map(장비 id → { 항목: 새 값 })) → 실제로 달라진 항목만 담은 줄 목록
+export function bulkEditRows(edits, byId) {
+  const out = [];
+  for (const [id, fields] of edits) {
+    const e = byId.get(Number(id)); if (!e) continue;
+    const row = { id: e.id };
+    for (const f of Object.keys(BULK_INLINE)) {
+      if (!(f in fields)) continue;
+      const v = String(fields[f] ?? '').trim();
+      if (v !== String(e[f] ?? '').trim()) row[f] = v;
+    }
+    if (Object.keys(row).length > 1) out.push(row);
+  }
+  return out;
+}
+// 고른 장비들에 같은 값 넣기. location 의 value: { location_id, place_note } (위치를 옮기면 세부 위치는 새로 적은 값으로 바뀜)
+export function bulkSetRows(ids, field, value) {
+  return [...ids].map((id) => (field === 'location'
+    ? { id: Number(id), location_id: value?.location_id ? Number(value.location_id) : null, place_note: String(value?.place_note ?? '').trim() }
+    : { id: Number(id), [field]: String(value ?? '').trim() }));
+}
+// 일괄 수정 결과를 사람이 읽는 말로
+export function bulkResultText(res) {
+  const failed = res.errors?.length || 0, same = res.rows - res.changed - failed;
+  return `${res.changed}대를 바꿨습니다.${same > 0 ? ` ${same}대는 이미 같은 값이라 그대로입니다.` : ''}${failed ? ` ${failed}대는 바꾸지 못했습니다.` : ''}`;
+}
+
 // 메뉴의 장비 배지: 반입 예정일이 지난 장비 수
 export async function refreshEquipmentBadge(list) {
   const el = document.getElementById('eq-badge'); if (!el) return;

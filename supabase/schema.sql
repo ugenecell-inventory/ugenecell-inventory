@@ -564,7 +564,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 11 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 12 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -2411,6 +2411,7 @@ begin
     v_date := nullif(trim(coalesce(p->>'acquired_on', '')), '')::date;
   exception when others then raise exception '도입일 "%" 을(를) 날짜로 읽을 수 없습니다. (예: 2026-03-15)', p->>'acquired_on';
   end;
+  perform public._equipment_serial(p->>'model', p->>'serial_no', nullif(p->>'id', '')::bigint);
   v_loc := public._equipment_location(nullif(p->>'location_id', '')::bigint);
   v_link := public._equipment_location(nullif(p->>'linked_location_id', '')::bigint);
   if v_link is not null then
@@ -2545,6 +2546,86 @@ begin
     raise exception '알 수 없는 동작입니다: %', p_action;
   end if;
   return (select public._equipment_json(x) from public.equipment x where x.id = p_id);
+end $$;
+
+-- 같은 모델에 같은 시리얼 번호가 이미 있으면 막음 (같은 장비를 두 번 등록하는 실수 방지. 시리얼을 비운 장비는 검사하지 않음)
+create or replace function public._equipment_serial(p_model text, p_serial text, p_self bigint) returns void
+language plpgsql stable security definer set search_path = public as $$
+declare v_serial text := trim(coalesce(p_serial, '')); v_other text;
+begin
+  if v_serial = '' then return; end if;
+  select name || ' (' || code || ')' into v_other from public.equipment
+  where lower(trim(serial_no)) = lower(v_serial) and lower(trim(model)) = lower(trim(coalesce(p_model, ''))) and id is distinct from p_self
+  order by id limit 1;
+  if v_other is not null then
+    raise exception '시리얼 "%" 은(는) 같은 모델의 장비 "%" 에 이미 등록되어 있습니다. 같은 장비를 두 번 올린 것이 아닌지 확인하세요.', v_serial, v_other;
+  end if;
+end $$;
+
+-- 장비 일괄 수정: 여러 대의 값을 한 번에 바꿈. 줄마다 따로 처리해 되는 줄은 반영하고, 안 된 줄은 사유와 함께 돌려줌.
+--   p_rows: [{ id, 바꿀 항목만 … }]  항목: name · model · maker · serial_no · owner · note (관리자만)
+--                                         location_id · place_note (이동으로 기록) · status (상태 변경으로 기록) (모든 사용자)
+--   반출 · 수리 의뢰 · 폐기 · 코드 변경은 여기서 하지 않음 (한 대씩, 장비 창에서)
+create or replace function public.update_equipment_bulk(p_rows jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r jsonb; e public.equipment; n public.equipment; i int := 0; v_changed int := 0; errs jsonb := '[]'; v_did boolean;
+  o jsonb; nn jsonb; v_detail text; v_loc bigint; v_place text; v_status text;
+  v_admin boolean := (public._me()).role = 'admin';
+begin
+  if jsonb_typeof(coalesce(p_rows, '[]')) <> 'array' then raise exception '보낸 내용의 모양이 올바르지 않습니다.'; end if;
+  for r in select * from jsonb_array_elements(coalesce(p_rows, '[]')) loop
+    i := i + 1;
+    begin
+      v_did := false;
+      select * into e from public.equipment where id = (r->>'id')::bigint for update;
+      if e.id is null then raise exception '장비를 찾을 수 없습니다.'; end if;
+      if e.status = '폐기' then raise exception '폐기된 장비입니다.'; end if;
+
+      -- 장비 정보 (관리자만). 보낸 항목만 바꿈
+      n := e;
+      if r ? 'name' then n.name := trim(coalesce(r->>'name', '')); end if;
+      if r ? 'model' then n.model := trim(coalesce(r->>'model', '')); end if;
+      if r ? 'maker' then n.maker := trim(coalesce(r->>'maker', '')); end if;
+      if r ? 'serial_no' then n.serial_no := trim(coalesce(r->>'serial_no', '')); end if;
+      if r ? 'owner' then n.owner := trim(coalesce(r->>'owner', '')); end if;
+      if r ? 'note' then n.note := coalesce(r->>'note', ''); end if;
+      if (n.name, n.model, n.maker, n.serial_no, n.owner, n.note) is distinct from (e.name, e.model, e.maker, e.serial_no, e.owner, e.note) then
+        if not v_admin then raise exception '장비 정보(이름 · 모델 · 시리얼 · 담당자 등)는 관리자만 바꿀 수 있습니다.'; end if;
+        if n.name = '' then raise exception '장비명은 비울 수 없습니다.'; end if;
+        if (n.model, n.serial_no) is distinct from (e.model, e.serial_no) then perform public._equipment_serial(n.model, n.serial_no, e.id); end if;
+        o := jsonb_build_object('name', e.name, 'model', e.model, 'maker', e.maker, 'serial_no', e.serial_no, 'owner', e.owner, 'note', e.note);
+        nn := jsonb_build_object('name', n.name, 'model', n.model, 'maker', n.maker, 'serial_no', n.serial_no, 'owner', n.owner, 'note', n.note);
+        update public.equipment set name = n.name, model = n.model, maker = n.maker, serial_no = n.serial_no, owner = n.owner, note = n.note where id = e.id;
+        v_detail := public._diff(o, nn, '{"name":"장비명","model":"모델","maker":"제조사","serial_no":"시리얼","owner":"담당자","note":"메모"}');
+        perform public._audit('장비', e.id::text, n.name || ' (' || e.code || ')', '수정', v_detail || ' / (일괄 수정)');
+        v_did := true;
+      end if;
+
+      -- 위치 (이동과 같은 규칙 · 같은 이력)
+      if r ? 'location_id' or r ? 'place_note' then
+        v_loc := case when r ? 'location_id' then nullif(r->>'location_id', '')::bigint else e.location_id end;
+        v_place := case when r ? 'place_note' then trim(coalesce(r->>'place_note', '')) else e.place_note end;
+        if v_loc is distinct from e.location_id or v_place <> e.place_note then
+          perform public.equipment_action(e.id, 'move', jsonb_build_object('location_id', v_loc, 'place_note', v_place, 'note', '일괄 수정'));
+          v_did := true;
+        end if;
+      end if;
+
+      -- 상태 (상태 변경과 같은 규칙 · 같은 이력)
+      if r ? 'status' then
+        v_status := trim(coalesce(r->>'status', ''));
+        if v_status <> e.status then
+          perform public.equipment_action(e.id, 'status', jsonb_build_object('status', v_status, 'note', '일괄 수정'));
+          v_did := true;
+        end if;
+      end if;
+
+      if v_did then v_changed := v_changed + 1; end if;
+    exception when others then
+      errs := errs || jsonb_build_object('id', (r->>'id')::bigint, 'code', e.code, 'name', e.name, 'message', sqlerrm);
+    end;
+  end loop;
+  return jsonb_build_object('rows', i, 'changed', v_changed, 'errors', errs);
 end $$;
 
 -- 장비 엑셀 일괄등록 (관리자). 줄마다 따로 처리해 오류 줄만 빼고 등록하고, 오류 줄 번호와 사유를 돌려줌
@@ -2739,7 +2820,7 @@ declare f regprocedure;
     'merge_candidates','mark_not_same','merge_products','unmerge_products','list_merges',
     -- 장비 (등록·정보 수정·폐기·엑셀은 함수 안에서 관리자 검사)
     'list_equipment','find_equipment','list_equipment_events','equipment_action','save_equipment','import_equipment',
-    'submit_equipment_count','list_equipment_counts','get_equipment_count','next_equipment_code'];
+    'submit_equipment_count','list_equipment_counts','get_equipment_count','next_equipment_code','update_equipment_bulk'];
 begin
   for f in select p.oid::regprocedure from pg_proc p
            where p.pronamespace = 'public'::regnamespace and p.proname = any(api) loop

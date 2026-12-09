@@ -164,7 +164,7 @@ equipment_counts └ equipment_count_items (장비 실사 기록, 불변)
 
 - `lots.factor`: "제품 기본 단위 1 = 이 단위 몇 개". 제품 총 재고 = Σ(수량 ÷ factor). 소분과 엑셀의 `box > 10 pkg` 가 이 값을 씁니다.
 - 합쳐진 제품은 `products.merged_into` 로 남긴 제품을 가리킵니다. 제품을 찾는 곳은 `_resolve_product()` 를 거칩니다.
-- **장비는 재고 구조와 섞지 않습니다.** `equipment` 는 `locations` 만 함께 씁니다(`location_id` 는 비울 수 있고, `linked_location_id` 는 "이 장비가 곧 이 보관위치"). 상태(`status`)와 소재(`whereabouts`)는 따로 움직이고, 바꾸는 길은 `equipment_action()` 하나입니다. QR 라벨은 사이트가 만들지 않고, 읽은 값을 `code` 와 맞춰 봅니다(`find_equipment`). 코드가 제품 바코드 · Cat# 와 겹치지 않게 `_equipment_code()` 가 막습니다. 장비 실사(`submit_equipment_count`)는 수량이 아니라 "있는지"를 기록하고, 못 찾은 장비에 `check_needed` 를 켭니다(다시 확인 · 이동 · 반입하면 꺼짐). 장비 상태 목록은 DB(`_equipment_statuses`)와 화면(`js/equipment.js` 의 `EQ_STATUSES`) 두 곳에 있고 테스트가 같은지 봅니다.
+- **장비는 재고 구조와 섞지 않습니다.** `equipment` 는 `locations` 만 함께 씁니다(`location_id` 는 비울 수 있고, `linked_location_id` 는 "이 장비가 곧 이 보관위치"). 상태(`status`)와 소재(`whereabouts`)는 따로 움직이고, 바꾸는 길은 `equipment_action()` 하나입니다. QR 라벨은 사이트가 만들지 않고, 읽은 값을 `code` 와 맞춰 봅니다(`find_equipment`). 코드가 제품 바코드 · Cat# 와 겹치지 않게 `_equipment_code()` 가 막습니다. 여러 대를 한 번에 바꾸는 길은 `update_equipment_bulk()` 하나이고, 위치 · 상태는 그 안에서 `equipment_action()` 을 그대로 불러 규칙과 이력이 한 대씩 할 때와 같습니다(줄마다 따로 처리, 안 된 줄은 사유와 함께 돌려줌). 장비 실사(`submit_equipment_count`)는 수량이 아니라 "있는지"를 기록하고, 못 찾은 장비에 `check_needed` 를 켭니다(다시 확인 · 이동 · 반입하면 꺼짐). 장비 상태 목록은 DB(`_equipment_statuses`)와 화면(`js/equipment.js` 의 `EQ_STATUSES`) 두 곳에 있고 테스트가 같은지 봅니다.
 
 ## 8. 화면을 고칠 때의 규칙
 
@@ -192,7 +192,7 @@ equipment_counts └ equipment_count_items (장비 실사 기록, 불변)
 | `login-id.test.mjs`, `picker.test.mjs`, `barcode.test.mjs`, `lookup.test.mjs`, `migration.test.mjs` | 아이디 · 비밀번호 변환, 검색, 바코드, 예전 자료 변환 |
 | `concurrency.mjs` | 동시성 테스트. 실제 PostgreSQL 이 필요해 평소에는 돌리지 않음(`npm run test:concurrency`) |
 
-`migration.test.mjs` 는 예전(연습 단계) `schema.sql` 을 git 이력에서 꺼내 쓰는데, 회사 저장소에는 그 이력이 없어 **건너뜀(skip)** 으로 표시됩니다. 그래서 Actions 에서는 88개 중 87개 통과 · 1개 건너뜀이 정상입니다.
+`migration.test.mjs` 는 예전(연습 단계) `schema.sql` 을 git 이력에서 꺼내 쓰는데, 회사 저장소에는 그 이력이 없어 **건너뜀(skip)** 으로 표시됩니다. 그래서 Actions 에서는 92개 중 91개 통과 · 1개 건너뜀이 정상입니다.
 
 새 테스트는 `tests/helpers.mjs` 의 `setupDb()` 로 시작합니다. `t.rpc(이름, 인자)`, `t.as('admin' | 'member' | 'pending')`, `t.product(...)`, `t.loc('상위 > 하위')`, `t.total(제품)`, `t.ledgerOk()` 를 씁니다. **기능을 고치면 테스트를 같이 고치거나 추가합니다.**
 

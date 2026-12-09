@@ -1,11 +1,11 @@
 // 장비 현황: 왼쪽 보관위치 나무 + 장비 목록(목록 · 모델별 · 위치별), QR 스캔으로 찾기, 끌어다 놓아 이동, 등록(관리자)
-import { store, esc, $, $$, debounce, options, locationTree, locationKind, locationIcon, locationPath, descendantIds, hashParam, toast } from '../ui.js';
+import { store, esc, $, $$, debounce, options, locationOptions, modal, confirmBox, locationTree, locationKind, locationIcon, locationPath, descendantIds, hashParam, toast } from '../ui.js';
 import { icon } from '../icons.js';
 import { EQ_SCHEMA, EQ_STATUSES, EQ_WHERE, EQ_ACTIONS, equipmentReady, eqStatusBadge, eqWhereBadge, eqCheckBadge, eqPlace, eqModel, filterEquipment, groupEquipment, equipmentCounts,
-  equipmentByLocation, moveBlocked, showEquipment, openEquipmentForm, openByCode, scanEquipment, refreshEquipmentBadge } from '../equipment.js';
+  equipmentByLocation, moveBlocked, EQ_USABLE, BULK_INLINE, BULK_SET, bulkEditRows, bulkSetRows, bulkResultText, showEquipment, openEquipmentForm, openByCode, scanEquipment, refreshEquipmentBadge } from '../equipment.js';
 
 // loc: '' 전체 / 'none' 위치 미지정 / 보관위치 id(숫자)
-const state = { q: '', status: '', where: '', loc: '', locQ: '', locOpen: null, disposed: false, view: 'list', open: new Set() };
+const state = { q: '', status: '', where: '', loc: '', locQ: '', locOpen: null, disposed: false, view: 'list', open: new Set(), bulk: false };
 
 export async function render(root) {
   if (!equipmentReady()) {
@@ -39,11 +39,13 @@ export async function render(root) {
           <label class="check"><input type="checkbox" id="eq-disposed" ${state.disposed ? 'checked' : ''}> 폐기 포함</label>
           ${admin ? `<a class="btn" href="#/excel" title="장비 엑셀 올리기 · 내려받기 · 라벨용 코드 목록">${icon('sheet', 16)} 엑셀</a><button class="btn primary" id="eq-new">${icon('plus', 16)} 새 장비</button>` : ''}
           <a class="btn" href="#/count?tab=equipment" title="위치별로 장비가 제자리에 있는지 확인">${icon('clipboard', 16)} 장비 실사</a>
+          <button class="btn" id="eq-bulk" title="여러 대의 담당자 · 위치 · 상태 등을 한 번에 바꿉니다">${icon('check', 16)} 일괄 수정</button>
         </div>
         <div id="eq-title" class="stock-title"></div>
         <div id="eq-sum" class="eq-sum"></div>
+        <div id="eq-bulk-bar"></div>
         <div class="table-wrap"><table class="table cardify" id="eq-table">
-          <thead><tr><th>코드</th><th>장비</th><th>위치</th><th>담당자</th><th>상태</th><th></th></tr></thead>
+          <thead id="eq-head"><tr><th>코드</th><th>장비</th><th>위치</th><th>담당자</th><th>상태</th><th></th></tr></thead>
           <tbody><tr><td colspan="6" class="muted">불러오는 중…</td></tr></tbody>
         </table></div>
         <p class="hint">행을 누르면 이력을 보고 <b>이동 · 반출 · 반입 · 수리 의뢰 · 상태 변경</b>을 할 수 있습니다. 장비에 붙인 QR 라벨을 찍어도 같은 창이 열립니다.
@@ -104,15 +106,139 @@ export async function render(root) {
       <td class="eq-grip">${moveBlocked(e) ? '' : `<span class="drag-handle" title="끌어서 위치로 이동">${icon('grip', 16)}</span>`}</td>
     </tr>`;
 
+  // ---------- 일괄 수정 모드 ----------
+  // sel: 고른 장비 id · edits: 칸에서 고친 내용 (장비 id → { 항목: 새 값 }). 검색 · 위치를 바꿔 다시 그려도 유지
+  const sel = new Set(), edits = new Map();
+  let bulkField = '', shown = [];   // shown: 지금 표에 보이는 장비 (모두 선택의 대상)
+  const HEAD = '<tr><th>코드</th><th>장비</th><th>위치</th><th>담당자</th><th>상태</th><th></th></tr>';
+  const narrow = () => globalThis.matchMedia?.('(max-width: 900px)').matches;   // 좁은 화면에서는 칸에서 고치기를 빼고 "골라서 바꾸기"만
+  const inline = () => admin && !narrow();
+  const byId = () => new Map(rows.map((e) => [e.id, e]));
+  const dirtyRows = () => bulkEditRows(edits, byId());
+  const bulkCell = (e, f, label) => {
+    if (!inline()) return `<td data-label="${label}">${esc(e[f]) || '<span class="muted">-</span>'}</td>`;
+    const v = edits.get(e.id)?.[f];
+    const dirty = v !== undefined && String(v).trim() !== String(e[f] ?? '').trim();
+    return `<td data-label="${label}"><input class="sm-input eq-in ${dirty ? 'dirty' : ''}" data-f="${f}" value="${esc(v ?? e[f] ?? '')}" aria-label="${label}" maxlength="200"></td>`;
+  };
+  const bulkRow = (e) => `
+    <tr data-id="${e.id}" class="${sel.has(e.id) ? 'sel' : ''}">
+      <td class="pick-cell"><input type="checkbox" class="eq-pick" ${sel.has(e.id) ? 'checked' : ''} aria-label="${esc(e.name)} 선택"></td>
+      <td data-label="코드" class="eq-code">${esc(e.code)}</td>
+      ${bulkCell(e, 'name', '장비명')}${bulkCell(e, 'model', '모델')}${bulkCell(e, 'maker', '제조사')}${bulkCell(e, 'serial_no', '시리얼')}${bulkCell(e, 'owner', '담당자')}
+      <td data-label="위치" class="small">${e.location_id ? `<span class="loc-cell">${locationIcon(e.location_id, { size: 14, inherit: true })}<span>${esc(e.location_path)}</span></span>` : '<span class="badge gray">위치 미지정</span>'}${e.linked_location_id ? ' <span class="badge blue">연동</span>' : ''}</td>
+      ${bulkCell(e, 'place_note', '세부 위치')}
+      <td data-label="상태">${eqStatusBadge(e.status)} ${eqWhereBadge(e, { detail: false })} ${eqCheckBadge(e)}</td>
+    </tr>`;
+  const setFields = () => BULK_SET.filter(([, , adminOnly]) => admin || !adminOnly);
+  const valueControl = () => {
+    if (bulkField === 'location') return `<select id="bulk-loc" aria-label="보관위치">${locationOptions(typeof state.loc === 'number' ? state.loc : '', { blank: '위치 미지정' })}</select><input id="bulk-place" class="sm-input" placeholder="세부 위치 (선택)" maxlength="200" aria-label="세부 위치">`;
+    if (bulkField === 'status') return `<select id="bulk-v" aria-label="상태">${options(EQ_USABLE)}</select>`;
+    if (!bulkField) return '';
+    return `<input id="bulk-v" class="sm-input" placeholder="새 값 (비우면 지움)" maxlength="200" aria-label="새 값">`;
+  };
+  const updateBar = () => {
+    const bar = $('#eq-bulk-bar'); if (!state.bulk || !bar.firstChild) return;
+    const n = dirtyRows().length;
+    $('#bulk-n', bar).textContent = sel.size;
+    $('[data-b=apply]', bar).disabled = !sel.size || !bulkField;
+    $('#bulk-dirty', bar).hidden = !n;
+    $('#bulk-dirty-n', bar).textContent = n;
+    const all = $('#eq-all'); if (all) { all.checked = shown.length > 0 && shown.every((e) => sel.has(e.id)); all.indeterminate = !all.checked && shown.some((e) => sel.has(e.id)); }
+  };
+  const drawBar = () => {
+    const bar = $('#eq-bulk-bar');
+    if (!state.bulk) { bar.innerHTML = ''; return; }
+    bar.innerHTML = `<div class="eq-bulk">
+        <span><b>일괄 수정</b> · 선택 <b id="bulk-n">0</b>대</span>
+        <button type="button" class="btn sm" data-b="all">보이는 장비 모두 선택</button><button type="button" class="btn sm" data-b="none">선택 해제</button>
+        <span class="bulk-set">선택한 장비의 <select id="bulk-field" aria-label="바꿀 항목"><option value="">바꿀 항목…</option>${setFields().map(([k, label]) => `<option value="${k}" ${bulkField === k ? 'selected' : ''}>${label}</option>`).join('')}</select>
+          <span id="bulk-val">${valueControl()}</span><button type="button" class="btn sm primary" data-b="apply" disabled>적용</button></span>
+        <span class="grow"></span>
+        <span id="bulk-dirty" hidden>고친 줄 <b id="bulk-dirty-n">0</b> <button type="button" class="btn sm" data-b="revert">되돌리기</button> <button type="button" class="btn sm primary" data-b="save">고친 내용 저장</button></span>
+        <button type="button" class="btn sm" data-b="exit">일괄 수정 끝내기</button>
+      </div>
+      <p class="hint">${inline() ? '<b>칸에서 바로 고치기</b>: 장비명 · 모델 · 제조사 · 시리얼 · 담당자 · 세부 위치를 고친 뒤 “고친 내용 저장”. ' : ''}<b>골라서 바꾸기</b>: 체크한 장비들의 ${setFields().map(([, label]) => label).join(' · ')}을(를) 같은 값으로 바꿉니다. 검색과 왼쪽 위치로 걸러 “보이는 장비 모두 선택”을 쓰면 편합니다.
+        위치와 상태를 바꾸면 장비마다 이력에 남습니다. 반출 · 수리 의뢰 · 폐기와 코드 변경은 장비를 눌러 한 대씩 합니다.${admin ? '' : ' 담당자 등 장비 정보는 관리자가 바꿉니다.'}</p>`;
+    updateBar();
+  };
+  const drawBulk = (list) => {
+    shown = list.filter((e) => e.status !== '폐기');
+    $('#eq-head').innerHTML = `<tr><th class="pick-cell"><input type="checkbox" id="eq-all" aria-label="보이는 장비 모두 선택"></th><th>코드</th><th>장비명</th><th>모델</th><th>제조사</th><th>시리얼</th><th>담당자</th><th>보관위치</th><th>세부 위치</th><th>상태</th></tr>`;
+    $('#eq-table tbody').innerHTML = shown.length ? shown.map(bulkRow).join('') : '<tr><td colspan="10" class="muted center">조건에 맞는 장비가 없습니다.</td></tr>';
+    $('#eq-all').addEventListener('change', (e) => { shown.forEach((x) => (e.target.checked ? sel.add(x.id) : sel.delete(x.id))); draw(); });
+    updateBar();
+  };
+  // 결과 알림: 바꾸지 못한 장비가 있으면 어떤 장비가 왜 안 됐는지 창으로
+  const bulkDone = async (res) => {
+    if (!res.errors.length) { toast(bulkResultText(res)); return; }
+    await modal({ title: '일괄 수정 결과', cancelLabel: '닫기',
+      body: `<p>${esc(bulkResultText(res))}</p><div class="table-wrap tall"><table class="table compact"><thead><tr><th>코드</th><th>장비</th><th>바꾸지 못한 이유</th></tr></thead>
+        <tbody>${res.errors.map((x) => `<tr><td class="eq-code">${esc(x.code || '')}</td><td>${esc(x.name || '')}</td><td class="small low">${esc(x.message)}</td></tr>`).join('')}</tbody></table></div>` });
+  };
+  const applySet = async () => {
+    const [, label] = BULK_SET.find(([k]) => k === bulkField);
+    const bar = $('#eq-bulk-bar');
+    const value = bulkField === 'location' ? { location_id: $('#bulk-loc', bar).value, place_note: $('#bulk-place', bar).value } : $('#bulk-v', bar).value;
+    const text = bulkField === 'location' ? `${value.location_id ? $('#bulk-loc', bar).selectedOptions[0].textContent : '위치 미지정'}${value.place_note.trim() ? ` · ${value.place_note.trim()}` : ''}` : String(value).trim();
+    const names = [...sel].map((id) => byId().get(id)?.name).filter(Boolean);
+    if (!(await confirmBox('골라서 바꾸기', `선택한 <b>${sel.size}대</b>의 <b>${label}</b>을(를) <b>${text ? esc(text) : '(빈 값 · 지움)'}</b>(으)로 바꿉니다.<br>
+        <span class="muted small">${esc(names.slice(0, 6).join(', '))}${names.length > 6 ? ` 외 ${names.length - 6}대` : ''}</span>
+        ${bulkField === 'location' ? '<br><span class="muted small">옮길 수 없는 장비(반출 · 수리 중, 보관위치 연동)는 빼고 결과에 알려 줍니다. 세부 위치는 여기 적은 값으로 바뀝니다.</span>' : ''}`, { label: '바꾸기' }))) return;
+    const res = await store.api.rpc('update_equipment_bulk', { p_rows: bulkSetRows(sel, bulkField, value) });
+    sel.clear();
+    await load();
+    await bulkDone(res);
+  };
+  const saveEdits = async () => {
+    const list = dirtyRows(), map = byId();
+    if (!list.length) return;
+    const lines = list.slice(0, 8).map((r) => `<li><b>${esc(map.get(r.id).name)}</b> <span class="muted">${esc(map.get(r.id).code)}</span> — ${Object.keys(r).filter((k) => k !== 'id').map((k) => `${BULK_INLINE[k]}: ${esc(map.get(r.id)[k] || '(없음)')} → <b>${esc(r[k] || '(없음)')}</b>`).join(', ')}</li>`).join('');
+    if (!(await confirmBox('고친 내용 저장', `<b>${list.length}대</b>의 정보를 바꿉니다.<ul class="list small">${lines}</ul>${list.length > 8 ? `<p class="muted small">외 ${list.length - 8}대</p>` : ''}`, { label: '저장' }))) return;
+    const res = await store.api.rpc('update_equipment_bulk', { p_rows: list });
+    const failed = new Set(res.errors.map((x) => x.id));
+    for (const id of [...edits.keys()]) if (!failed.has(id)) edits.delete(id);   // 안 된 줄은 고친 값을 남겨 다시 고칠 수 있게
+    await load();
+    await bulkDone(res);
+  };
+  $('#eq-bulk-bar').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-b]'); if (!b) return;
+    const act = b.dataset.b;
+    try {
+      if (act === 'all') { shown.forEach((x) => sel.add(x.id)); draw(); }
+      else if (act === 'none') { sel.clear(); draw(); }
+      else if (act === 'apply') { b.disabled = true; await applySet(); }
+      else if (act === 'revert') { edits.clear(); draw(); }
+      else if (act === 'save') { b.disabled = true; await saveEdits(); }
+      else if (act === 'exit') {
+        if (dirtyRows().length && !(await confirmBox('일괄 수정 끝내기', '저장하지 않은 고친 내용이 있습니다. 버리고 끝낼까요?', { danger: true, label: '버리고 끝내기' }))) return;
+        state.bulk = false; sel.clear(); edits.clear(); draw();
+      }
+    } catch (err) { toast(err.message, 'error'); }
+    updateBar();
+  });
+  $('#eq-bulk-bar').addEventListener('change', (e) => {
+    if (e.target.id !== 'bulk-field') return;
+    bulkField = e.target.value;
+    $('#bulk-val').innerHTML = valueControl();
+    updateBar();
+  });
+  $('#eq-bulk').addEventListener('click', () => { if (!state.bulk) { state.bulk = true; draw(); $('#eq-bulk-bar').scrollIntoView({ block: 'nearest' }); } });
+
   const draw = () => {
     if (!root.isConnected) return;
     drawTree();
+    root.querySelector('.eq-main').classList.toggle('bulk-on', state.bulk);
+    $('#eq-bulk').hidden = state.bulk;
+    if (!$('#eq-bulk-bar').firstChild === state.bulk) drawBar();   // 모드가 바뀔 때만 다시 그림 (입력 중인 값이 지워지지 않게)
+    if (!state.bulk) $('#eq-head').innerHTML = HEAD;
     const c = equipmentCounts(rows);
     const chip = (n, label, set, cls = '') => (n ? `<button type="button" class="eq-chip ${cls}" data-set='${JSON.stringify(set)}'>${label} <b>${n}</b></button>` : '');
     $('#eq-sum').innerHTML = `<span>전체 <b>${c.total}</b>대</span>${chip(c.out, '반출 중', { where: '반출 중' })}${chip(c.repair, '수리 의뢰 중', { where: '수리 의뢰 중' })}
       ${chip(c.overdue, '반입 예정일 지남', { where: 'overdue' }, 'red')}${chip(c.check, '소재 확인 필요', { where: 'check' }, 'red')}${chip(c.noLoc, '위치 미지정', { loc: 'none' })}`;
     const list = filterEquipment(rows, filter());
     $('#eq-title').innerHTML = `<b>${state.loc === '' ? '전체 위치' : state.loc === 'none' ? '위치 미지정' : esc(locationPath(state.loc))}</b> <span class="muted">· ${list.length}대${typeof state.loc === 'number' ? ' (하위 위치 포함)' : ''}</span>`;
+    if (state.bulk) { drawBulk(list); return; }
     const tb = $('#eq-table tbody');
     if (!list.length) {
       tb.innerHTML = `<tr><td colspan="6" class="muted center">${rows.length ? '조건에 맞는 장비가 없습니다.' : `등록된 장비가 없습니다.${admin ? ' “새 장비”로 하나씩 넣거나 엑셀 메뉴에서 한 번에 올리세요.' : ''}`}</td></tr>`;
@@ -168,7 +294,27 @@ export async function render(root) {
   });
 
   const tbody = $('#eq-table tbody');
+  // 일괄 수정: 칸에서 고친 값을 기억 (원래 값과 같아지면 고친 것으로 치지 않음)
+  tbody.addEventListener('input', (e) => {
+    if (!state.bulk || !e.target.classList.contains('eq-in')) return;
+    const id = Number(e.target.closest('tr').dataset.id), f = e.target.dataset.f, org = rows.find((x) => x.id === id);
+    const same = e.target.value.trim() === String(org?.[f] ?? '').trim();
+    const cur = edits.get(id) || {};
+    if (same) delete cur[f]; else cur[f] = e.target.value;
+    if (Object.keys(cur).length) edits.set(id, cur); else edits.delete(id);
+    e.target.classList.toggle('dirty', !same);
+    updateBar();
+  });
   tbody.addEventListener('click', async (e) => {
+    if (state.bulk) {   // 일괄 수정 중에는 줄을 눌러 고르기 (입력칸을 누른 것은 제외)
+      const tr = e.target.closest('tr[data-id]');
+      if (!tr || e.target.classList.contains('eq-in')) return;
+      const id = Number(tr.dataset.id);
+      sel.has(id) ? sel.delete(id) : sel.add(id);
+      tr.classList.toggle('sel', sel.has(id)); tr.querySelector('.eq-pick').checked = sel.has(id);
+      updateBar();
+      return;
+    }
     const g = e.target.closest('tr.group-row');
     if (g) { const k = `${state.view}:${g.dataset.g}`; state.open.has(k) ? state.open.delete(k) : state.open.add(k); draw(); return; }
     const tr = e.target.closest('tr[data-id]'); if (!tr) return;
@@ -179,6 +325,7 @@ export async function render(root) {
   let dragEq = null, hoverLoc = null, hoverTimer = null;
   tbody.addEventListener('dragstart', (e) => {
     const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+    if (state.bulk) { e.preventDefault(); return; }
     dragEq = rows.find((x) => x.id === Number(tr.dataset.id));
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', `${dragEq.name} ${dragEq.code}`);

@@ -59,6 +59,10 @@ export function checkEquipmentRows(rows, { existing = [], products = [], locatio
   const cats = new Map(products.filter((p) => p.cat_no).map((p) => [lc(p.cat_no), p]));
   const locSet = new Set(locations.map((p) => lc(p).replace(/\s*>\s*/g, '>')));
   const seen = new Map();   // 이 파일 안에서 같은 코드
+  // 같은 모델 + 같은 시리얼 = 같은 장비를 두 번 올린 것 (시리얼을 비운 줄은 검사하지 않음). DB 의 _equipment_serial 과 같은 규칙
+  const serialKey = (model, serial) => `${lc(model)}|${lc(serial)}`;
+  const serials = new Map(existing.filter((e) => lc(e.serial_no)).map((e) => [serialKey(e.model, e.serial_no), e]));
+  const seenSerial = new Map();
   return rows.map((r) => {
     const errs = [], warns = [];
     if (!r.name) errs.push('장비명이 비어 있습니다');
@@ -70,6 +74,12 @@ export function checkEquipmentRows(rows, { existing = [], products = [], locatio
       else if (taken.has(code)) errs.push(`코드가 이미 등록된 장비 "${taken.get(code).name}"에 지정되어 있습니다`);
       else if (seen.has(code)) errs.push(`${seen.get(code)}행과 코드가 같습니다`);
       else seen.set(code, r._row);
+    }
+    if (lc(r.serial_no)) {
+      const k = serialKey(r.model, r.serial_no);
+      if (serials.has(k)) errs.push(`시리얼 "${r.serial_no}"이(가) 같은 모델의 장비 "${serials.get(k).name}" (${serials.get(k).code})에 이미 등록되어 있습니다. 같은 파일을 두 번 올린 것이 아닌지 확인하세요`);
+      else if (seenSerial.has(k)) errs.push(`${seenSerial.get(k)}행과 모델 · 시리얼이 같습니다`);
+      else seenSerial.set(k, r._row);
     }
     if (r.status && !EQ_USABLE.includes(r.status)) errs.push(`상태 "${r.status}"은(는) 쓸 수 없습니다 (${EQ_USABLE.join(', ')})`);
     if (String(r.acquired_on).startsWith('INVALID:')) errs.push(`도입일 "${String(r.acquired_on).slice(8)}"을(를) 날짜로 읽을 수 없습니다 (예: 2026-03-15)`);
@@ -127,7 +137,7 @@ export async function downloadEquipmentTemplate() {
     ['도입일', '2026-03-15 형식. 모르면 비워 두세요.'],
     ['GTIN', '제조사 라벨의 제품코드(참고용). 모르면 비워 두세요.'],
     ['냉장고 · 냉동고', '보관위치이기도 한 장비는 일단 등록한 뒤, 사이트의 장비 > 정보 수정에서 "보관위치와 연동"을 고릅니다.'],
-    ['이미 등록된 장비', '같은 코드가 이미 있으면 그 줄은 오류로 빠집니다(덮어쓰지 않음). 고칠 때는 사이트에서 수정하세요.'],
+    ['이미 등록된 장비', '같은 코드가 이미 있거나, 모델과 시리얼이 모두 같은 장비가 이미 있으면 그 줄은 오류로 빠집니다(덮어쓰지 않음). 같은 파일을 실수로 두 번 올려도 시리얼을 적은 줄은 다시 등록되지 않습니다. 등록된 장비를 고칠 때는 사이트의 장비 > 일괄 수정을 쓰세요.'],
   ].map(([k, v]) => ({ k, v })), { color: 'FF6A7785' });
   for (let r = 2; r <= guide.rowCount; r++) { guide.getCell(r, 1).font = { bold: true }; guide.getCell(r, 2).alignment = { wrapText: true, vertical: 'top' }; }
   wb.worksheets.forEach((w) => applyFont(w, w.name === '장비목록' ? ROWS : 0));

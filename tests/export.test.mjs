@@ -532,3 +532,36 @@ test('장비 코드 칸: 입력하는 동안 겹침 · 바코드 형식 · 제�
     assert.equal(dbOk, codeProblem(c, { equipment: await t.rpc('list_equipment').then((l) => l.filter((e) => e.name !== '코드 검사')), products: await t.rpc('list_products') }) === '', c);
   }
 });
+
+test('장비 신규 엑셀 미리보기: 같은 모델 + 같은 시리얼은 오류 (이미 등록된 것, 같은 파일 안), 시리얼이 없거나 모델이 다르면 통과', async () => {
+  const x = await import('../js/equipment-excel.js');
+  const row = (n, model, serial_no) => ({ _row: n, name: '피펫', code: '', model, serial_no, location: '', place_note: '자리', status: '', acquired_on: '', gtin: '' });
+  const chk = x.checkEquipmentRows([row(2, 'P200', 'SN-1'), row(3, 'p200', ' sn-2'), row(4, 'P200', 'SN-2'), row(5, 'P20', 'SN-1'), row(6, 'P200', ''), row(7, 'P200', '')],
+    { existing: [{ code: 'EQ-0001', name: '피펫 (A1)', model: 'P200', serial_no: 'sn-1' }, { code: 'EQ-0002', name: '시리얼 없음', model: 'P200', serial_no: '' }] });
+  assert.match(chk[0].errs.join(), /시리얼 "SN-1"이\(가\) 같은 모델의 장비 "피펫 \(A1\)" \(EQ-0001\)에 이미 등록/);
+  assert.deepEqual(chk[1].errs, []);
+  assert.match(chk[2].errs.join(), /3행과 모델 · 시리얼이 같습니다/);
+  assert.deepEqual([chk[3].errs, chk[4].errs, chk[5].errs], [[], [], []]);
+});
+
+test('장비 일괄 수정의 판단: 칸에서 고친 것 중 실제로 달라진 항목만 보내고, 골라서 바꾸기는 같은 값을 모든 장비에', async () => {
+  const eq = await import('../js/equipment.js');
+  const byId = new Map([[1, { id: 1, name: 'A', model: 'M1', maker: '', serial_no: 'S1', owner: '김', place_note: '' }], [2, { id: 2, name: 'B', model: '', maker: 'X', serial_no: '', owner: '', place_note: '창가' }]]);
+  const edits = new Map([[1, { owner: ' 이 ', model: 'M1 ', name: 'A' }], [2, { place_note: '', maker: 'X', code: '무시' }], [3, { owner: '없는 장비' }]]);
+  assert.deepEqual(eq.bulkEditRows(edits, byId), [{ id: 1, owner: '이' }, { id: 2, place_note: '' }], '앞뒤 빈칸만 다른 것 · 원래 값과 같은 것 · 고칠 수 없는 항목은 빠짐');
+  assert.deepEqual(eq.bulkEditRows(new Map([[1, { owner: '김' }]]), byId), []);
+  assert.deepEqual(eq.bulkSetRows(new Set([1, 2]), 'owner', ' 박 '), [{ id: 1, owner: '박' }, { id: 2, owner: '박' }]);
+  assert.deepEqual(eq.bulkSetRows([1], 'owner', ''), [{ id: 1, owner: '' }], '빈 값은 지움');
+  assert.deepEqual(eq.bulkSetRows([1, 2], 'location', { location_id: '7', place_note: ' 2단 ' }), [{ id: 1, location_id: 7, place_note: '2단' }, { id: 2, location_id: 7, place_note: '2단' }]);
+  assert.deepEqual(eq.bulkSetRows([1], 'location', { location_id: '', place_note: '' }), [{ id: 1, location_id: null, place_note: '' }], '위치 미지정');
+  assert.deepEqual(eq.bulkSetRows([1], 'status', '고장'), [{ id: 1, status: '고장' }]);
+  assert.equal(eq.bulkResultText({ rows: 5, changed: 3, errors: [{}] }), '3대를 바꿨습니다. 1대는 이미 같은 값이라 그대로입니다. 1대는 바꾸지 못했습니다.');
+  assert.equal(eq.bulkResultText({ rows: 2, changed: 2, errors: [] }), '2대를 바꿨습니다.');
+  // 골라서 바꿀 수 있는 항목: 담당자 · 모델 · 제조사는 관리자만, 위치 · 상태는 누구나
+  assert.deepEqual(eq.BULK_SET.filter(([, , adminOnly]) => !adminOnly).map(([k]) => k), ['location', 'status']);
+  // 실제 DB 에 보내면 그대로 반영됨
+  const id = await t.rpc('save_equipment', { p: { name: '일괄 대상', owner: '김' } });
+  const res = await t.rpc('update_equipment_bulk', { p_rows: eq.bulkSetRows([id], 'owner', '박') });
+  assert.equal(res.changed, 1);
+  assert.equal((await t.rpc('list_equipment')).find((e) => e.id === id).owner, '박');
+});

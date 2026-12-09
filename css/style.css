@@ -552,6 +552,17 @@ label.unit-rel select { height: 30px; padding: 0 6px; }
 .eq-chip:hover { background: var(--hover); } .eq-chip.red { border-color: var(--red); color: var(--red); }
 .eq-actions { flex-wrap: wrap; margin: 12px 0 4px; }
 .eq-x-head { margin-top: 22px; }
+/* 장비 일괄 수정 */
+.eq-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin: 0 0 6px; border: 1px solid var(--brand); border-radius: var(--radius-sm); background: var(--brand-softer); }
+.eq-bulk .bulk-set { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 10px; border-left: 1px solid var(--line); }
+.eq-bulk select, .eq-bulk .sm-input { height: 30px; width: auto; min-width: 120px; }
+.eq-bulk #bulk-val { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.eq-bulk [hidden], #eq-bulk[hidden] { display: none; }
+.bulk-on #eq-table td { vertical-align: middle; }
+.bulk-on #eq-table tr[data-id] { cursor: pointer; }
+.bulk-on #eq-table tr.sel { background: var(--brand-soft); }
+.eq-in { width: 100%; min-width: 84px; height: 30px; }
+.eq-in.dirty { border-color: var(--orange); background: var(--orange-soft); }
 .code-hint { min-height: 1.4em; font-weight: 400; margin-top: 3px; } .code-hint.low { font-weight: 600; }
 .count-item .ec-note { margin-top: 6px; width: 100%; max-width: 420px; }
 #ec-extra h4 { margin: 18px 4px 8px; }
