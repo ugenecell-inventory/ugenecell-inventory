@@ -209,8 +209,8 @@ export function equipmentSheets(list, events, counts = null) {
   const c = equipmentCounts(list);
   return [
     { name: '장비', title: '장비 목록', rows: equipmentRows(list), freezeCols: 2, center: ['상태', '소재', '보관위치 연동'], note: '빨강 = 고장 · 반입 예정일 지남 · 소재 확인 필요, 주황 = 반출 · 수리 중 · 점검 필요, 회색 = 폐기' },
-    { name: '장비 모델별', title: `장비 모델별 대수 (폐기 제외 ${c.total}대)`, center: ['대수', '정상', '점검 필요', '고장', '자리 비움'],
-      rows: groupEquipment(live, 'model').map((g) => ({ 장비명: g.label, '모델 · 제조사': g.sub, 대수: g.items.length, 정상: g.items.filter((e) => e.status === '정상').length || '',
+    { name: '장비 모델별', title: `장비 모델별 대수 (폐기 제외 ${c.total}대)`, note: '모델 + 제조사가 같은 것끼리. 모델을 적지 않은 장비는 장비명으로 묶음', widths: { 장비명: 40 }, center: ['대수', '정상', '점검 필요', '고장', '자리 비움'],
+      rows: groupEquipment(live, 'model').map((g) => ({ 모델: g.noModel ? '(모델 미입력)' : g.model, 제조사: g.maker, 장비명: g.names.join(', '), 대수: g.items.length, 정상: g.items.filter((e) => e.status === '정상').length || '',
         '점검 필요': g.items.filter((e) => e.status === '점검 필요').length || '', 고장: g.items.filter((e) => e.status === '고장').length || '',
         '자리 비움': g.items.filter((e) => e.whereabouts !== '제자리').length || '', 위치: [...new Set(g.items.map((e) => e.location_path || '위치 미지정'))].join(', ') })) },
     ...(counts ? [{ name: '장비 실사', title: '장비 실사 기록', center: ['확인', '못 찾음', '자리 비움', '다른 위치에서', '사용자'],

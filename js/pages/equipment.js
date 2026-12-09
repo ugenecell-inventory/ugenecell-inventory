@@ -31,7 +31,7 @@ export async function render(root) {
       </aside>
       <section class="card eq-main">
         <div class="toolbar">
-          <div class="seg view-seg">${[['list', '목록'], ['model', '모델별'], ['location', '위치별']].map(([v, label]) => `<label><input type="radio" name="eq-view" value="${v}" ${state.view === v ? 'checked' : ''}> ${label}</label>`).join('')}</div>
+          <div class="seg view-seg">${[['list', '목록', ''], ['model', '모델별', '모델 + 제조사가 같은 장비끼리 묶어 대수를 봅니다. 모델을 적지 않은 장비는 장비명으로 묶습니다.'], ['location', '위치별', '보관위치별 대수']].map(([v, label, tip]) => `<label title="${tip}"><input type="radio" name="eq-view" value="${v}" ${state.view === v ? 'checked' : ''}> ${label}</label>`).join('')}</div>
           <input id="eq-q" type="search" placeholder="장비명, 코드, 모델, 시리얼, 담당자, 위치 검색" value="${esc(state.q)}">
           <button class="btn" id="eq-scan" title="장비의 QR 라벨을 찍어 바로 엽니다">${icon('qrScan', 18)} QR 스캔</button>
           <select id="eq-status">${options(EQ_STATUSES, state.status, '전체 상태')}</select>

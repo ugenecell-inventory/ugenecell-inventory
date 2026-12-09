@@ -407,7 +407,7 @@ test('장비 엑셀: 양식(장비명만 필수, 드롭다운, 맑은 고딕) ·
   assert.equal(list.length, 3);
   const outRow = list.find((r) => r.소재 === '반출 중');
   assert.deepEqual([outRow.코드, outRow.보관위치, outRow['반출처 · 수리처']], ['EQ-0001', '상온 선반', '2층']);
-  assert.deepEqual(rowsOf(lw.getWorksheet('장비 모델별')).map((r) => [r.장비명, r.대수, r['자리 비움']]), [['피펫 P200', 2, 1]], '폐기한 장비는 대수에서 빠짐');
+  assert.deepEqual(rowsOf(lw.getWorksheet('장비 모델별')).map((r) => [r.모델, r.제조사, r.장비명, r.대수, r['자리 비움']]), [['P200', 'Gilson', '피펫 P200', 2, 1]], '폐기한 장비는 대수에서 빠짐');
   assert.ok(rowsOf(lw.getWorksheet('장비 이력')).some((r) => r.구분 === '반출' && r.이후 === '2층'));
   await x.exportLabelCodes();
   const lab = (await open('장비_라벨용_코드_')).worksheets[0];
@@ -424,7 +424,20 @@ test('장비 엑셀: 양식(장비명만 필수, 드롭다운, 맑은 고딕) ·
   assert.deepEqual(eq.filterEquipment(all, { loc: 'none' }).map((e) => e.code), ['EQ-0002']);
   assert.deepEqual(eq.filterEquipment(all, { loc: new Set([shelf]) }).map((e) => e.code), ['EQ-0001']);
   assert.deepEqual(eq.filterEquipment(all, { q: 'gilson eq-0002' }).map((e) => e.code), ['EQ-0002'], '띄어 쓴 검색어는 모두 들어 있어야 함');
-  assert.deepEqual(eq.groupEquipment(eq.filterEquipment(all, {}), 'model').map((g) => [g.label, g.sub, g.items.length]), [['피펫 P200', 'P200 · Gilson', 2]]);
+  assert.deepEqual(eq.groupEquipment(eq.filterEquipment(all, {}), 'model').map((g) => [g.label, g.sub, g.items.length]), [['P200', 'Gilson · 피펫 P200', 2]]);
+  // 모델별: 모델 + 제조사로 묶음. 장비명에 내부 구분을 붙여도("원심분리기 (A12)") 한 묶음
+  const mk = (name, model = '', maker = '') => ({ name, model, maker, status: '정상', whereabouts: '제자리' });
+  const g = eq.groupEquipment([mk('원심분리기 (A12)', '5424R', 'Eppendorf'), mk('원심분리기 (B03)', '5424r', 'eppendorf '), mk('소형 원심기', '5424R', 'Eppendorf'),
+    mk('원심분리기 (A13)', '5810R', 'Eppendorf'), mk('원심분리기', '5424R', ''),
+    mk('볼텍스 (1)'), mk('볼텍스 [2호]'), mk('볼텍스 #3'), mk('볼텍스'), mk('저울')], 'model');
+  assert.deepEqual(g.map((x) => [x.label, x.items.length, x.sub]), [
+    ['볼텍스', 4, '모델 미입력 · 볼텍스 (1), 볼텍스 [2호], 볼텍스 #3 외 1'],
+    ['5424R', 3, 'Eppendorf · 원심분리기 (A12), 원심분리기 (B03), 소형 원심기'],
+    ['5424R', 1, '원심분리기'],        // 제조사를 비운 것은 따로 (제조사까지 같아야 한 묶음)
+    ['5810R', 1, 'Eppendorf · 원심분리기 (A13)'],
+    ['저울', 1, '모델 미입력'],
+  ]);
+  assert.deepEqual(['원심분리기 (A12)', '원심분리기(A12) [2호]', '장비 #A-3', '(A12)', 'PCR', ' 피펫 （3） ', '#3'].map(eq.baseName), ['원심분리기', '원심분리기', '장비', '(A12)', 'PCR', '피펫', '#3']);
   assert.deepEqual(eq.groupEquipment(eq.filterEquipment(all, {}), 'location').map((g) => g.label), ['상온 선반', '위치 미지정']);
   assert.deepEqual([...eq.equipmentByLocation(all)], [[shelf, 1]]);
   // 끌어다 놓아 이동: 못 옮기는 장비는 이유를 알려 줌 (DB 와 같은 조건)

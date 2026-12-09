@@ -43,15 +43,42 @@ export function filterEquipment(list, f = {}) {
     (!f.loc || (f.loc === 'none' ? !e.location_id : f.loc.has(e.location_id))) &&
     terms.every((t) => [e.code, e.name, e.model, e.maker, e.serial_no, e.owner, e.location_path, e.place_note, e.out_to, e.note, e.gtin].some((v) => String(v || '').toLowerCase().includes(t))));
 }
-// by: 'model' (장비명 + 모델 + 제조사가 같은 것끼리) / 'location' (보관위치별). 대수가 많은 묶음부터
+// 장비명 끝의 내부 구분 표시를 뗀 이름: "원심분리기 (A12)" · "원심분리기 [2호]" · "원심분리기 #3" → "원심분리기"
+export function baseName(name) {
+  const OPEN = { ')': '(', ']': '[', '）': '（' };
+  let s = String(name || '').trim();
+  for (let i = 0; i < 3; i++) {
+    const open = OPEN[s.slice(-1)];
+    const at = open ? s.lastIndexOf(open) : (s.match(/#[ ]*[0-9A-Za-z-]+$/)?.index ?? -1);
+    if (!(at > 0)) break;   // 표시가 없거나, 떼면 이름이 남지 않음
+    s = s.slice(0, at).trim();
+  }
+  return s;
+}
+// by: 'model' = 모델 + 제조사가 같은 것끼리 (장비명은 "원심분리기 (A12)"처럼 내부 구분을 붙이는 경우가 있어 기준에서 뺌).
+//               모델을 적지 않은 장비는 구분 표시를 뗀 장비명으로 묶음. 대수가 많은 묶음부터
+//     'location' = 보관위치별
 export function groupEquipment(list, by) {
+  const SEP = String.fromCharCode(1);
+  const norm = (v) => String(v || '').trim().toLowerCase();
   const groups = new Map();
   for (const e of list) {
-    const key = by === 'model' ? [e.name, e.model, e.maker].map((v) => String(v || '').trim().toLowerCase()).join('\u0001') : String(e.location_id ?? '');
-    if (!groups.has(key)) groups.set(key, { key, label: by === 'model' ? e.name : e.location_path || '위치 미지정', sub: by === 'model' ? eqModel(e) : '', location_id: e.location_id, items: [] });
+    const model = String(e.model || '').trim(), maker = String(e.maker || '').trim();
+    const key = by !== 'model' ? String(e.location_id ?? '') : model ? ['m', norm(model), norm(maker)].join(SEP) : ['n', norm(baseName(e.name))].join(SEP);
+    if (!groups.has(key)) {
+      groups.set(key, by === 'model' ? { key, label: model || baseName(e.name), model, maker, noModel: !model, sub: '', names: [], items: [] }
+        : { key, label: e.location_path || '위치 미지정', sub: '', location_id: e.location_id, items: [] });
+    }
     groups.get(key).items.push(e);
   }
-  return [...groups.values()].sort((a, b) => (by === 'location' ? (!a.location_id) - (!b.location_id) || a.label.localeCompare(b.label, 'ko') : b.items.length - a.items.length || a.label.localeCompare(b.label, 'ko')));
+  if (by === 'model') {
+    for (const g of groups.values()) {
+      g.names = [...new Set(g.items.map((e) => String(e.name || '').trim()))];
+      const names = `${g.names.slice(0, 3).join(', ')}${g.names.length > 3 ? ` 외 ${g.names.length - 3}` : ''}`;
+      g.sub = g.noModel ? (g.names.length > 1 || g.names[0] !== g.label ? `모델 미입력 · ${names}` : '모델 미입력') : [g.maker, names].filter(Boolean).join(' · ');
+    }
+  }
+  return [...groups.values()].sort((x, y) => (by === 'location' ? (!x.location_id) - (!y.location_id) || x.label.localeCompare(y.label, 'ko') : y.items.length - x.items.length || x.label.localeCompare(y.label, 'ko')));
 }
 export function equipmentCounts(list) {
   const live = list.filter((e) => e.status !== '폐기');
