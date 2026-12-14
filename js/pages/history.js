@@ -1,6 +1,7 @@
 // 기록: 입출고 기록 / 변경 이력 / Lot 추적
 import { TYPE_COLOR } from './dashboard.js';
 import { exportTransactions, exportAudit, exportLotTrace } from '../exports.js';
+import { openReturn, returnReady, returnableQty } from '../actions.js';
 import { store, esc, $, $$, fmtQty, fmtDate, fmtDateTime, today, options, TX_TYPES, debounce, toast, catTag, statusBadge, expiryBadge, qtyUnit } from '../ui.js';
 
 // auto: 기간을 직접 바꾸기 전까지는 화면을 열 때마다 '최근 30일 ~ 오늘'로 다시 맞춤 (탭을 밤새 열어 둬도 오늘 기록이 보이도록)
@@ -64,19 +65,26 @@ export async function render(root) {
       const list = filtered();
       $('#h-count').textContent = `${list.length}건${rows.length >= 5000 ? ' (최대 5000건까지 표시. 기간을 좁혀 주세요)' : ''}`;
       if (!isTx) { $('#h-body').innerHTML = auditList(list); return; }
+      const canReturn = returnReady();
       $('#h-body').innerHTML = `<div class="table-wrap"><table class="table cardify" id="h-table">
-        <thead><tr><th>일시</th><th>유형</th><th>제품</th><th>Lot</th><th class="num">수량</th><th>위치</th><th>용도 · 비고</th><th>사용자</th></tr></thead>
-        <tbody>${list.length ? list.map((t) => `<tr>
+        <thead><tr><th>일시</th><th>유형</th><th>제품</th><th>Lot</th><th class="num">수량</th><th>위치</th><th>용도 · 비고</th><th>사용자</th>${canReturn ? '<th></th>' : ''}</tr></thead>
+        <tbody>${list.length ? list.map((t) => `<tr data-tx="${t.id}">
         <td data-label="일시" class="small nowrap">${fmtDateTime(t.created_at)}</td>
         <td data-label="유형"><span class="badge ${TYPE_COLOR[t.type] || 'gray'}">${esc(t.type)}</span></td>
         <td class="card-title"><b>${esc(t.product_name)}</b><div class="muted small">${esc(t.company)} · ${esc(t.cat_no)}</div></td>
         <td data-label="Lot"><a href="#/history?lot=${t.lot_id}" title="Lot 추적">${esc(t.lot_no || '-')}</a></td>
-        <td data-label="수량" class="num nowrap">${qtyUnit(t.qty, t.unit, { bold: false })}${t.type === '소분' ? `<div class="muted small">${qtyUnit(t.child_qty, t.child_unit, { bold: false, prefix: '→ ' })}</div>` : ''}</td>
+        <td data-label="수량" class="num nowrap">${qtyUnit(t.qty, t.unit, { bold: false })}${t.type === '소분' ? `<div class="muted small">${qtyUnit(t.child_qty, t.child_unit, { bold: false, prefix: '→ ' })}</div>` : ''}${Number(t.returned_qty) > 0 ? `<div class="muted small">반납 ${fmtQty(t.returned_qty)}</div>` : ''}</td>
         <td data-label="위치" class="small">${t.from_path ? esc(t.from_path) : ''}${t.to_path && t.to_path !== t.from_path ? ` → ${esc(t.to_path)}` : ''}</td>
         <td data-label="용도 · 비고" class="small">${purposeNote(t)}</td>
-        <td data-label="사용자" class="small nowrap">${esc(t.user_name)}</td></tr>`).join('')
-        : `<tr><td colspan="8" class="muted center">기록이 없습니다.</td></tr>`}</tbody></table></div>`;
+        <td data-label="사용자" class="small nowrap">${esc(t.user_name)}</td>
+        ${canReturn ? `<td class="card-actions">${returnableQty(t) > 0 ? '<button class="btn sm" data-return title="쓰지 않은 미개봉 제품을 원래 위치로 되돌립니다">반납</button>' : ''}</td>` : ''}</tr>`).join('')
+        : `<tr><td colspan="${canReturn ? 9 : 8}" class="muted center">기록이 없습니다.</td></tr>`}</tbody></table></div>`;
     };
+    $('#h-body').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-return]'); if (!b) return;
+      const t = rows.find((x) => Number(x.id) === Number(b.closest('tr').dataset.tx));
+      if (t && await openReturn(t)) await renderList();
+    });
     const reload = async () => { state.from = $('#h-from').value; state.to = $('#h-to').value; state.auto = false; await renderList(); };
     $('#h-from').addEventListener('change', reload);
     $('#h-to').addEventListener('change', reload);
@@ -139,7 +147,7 @@ export async function render(root) {
       </div>
       <div class="stats trace-stats">
         <div class="stat"><span class="label">입고 합계</span><span class="value sm">${esc(inUnits('입고'))}</span></div>
-        <div class="stat"><span class="label">출고 합계</span><span class="value sm">${esc(inUnits('출고'))}</span></div>
+        <div class="stat"><span class="label">출고 합계</span><span class="value sm">${esc(inUnits('출고'))}${inUnits('반납') !== '0' ? ` <small class="muted">(반납 ${esc(inUnits('반납'))})</small>` : ''}</span></div>
         <div class="stat"><span class="label">현재 재고</span><span class="value sm">${esc(nowUnits)}</span></div>
         <div class="stat"><span class="label">재고단위</span><span class="value sm">${tr.lots.length}개</span></div>
       </div>

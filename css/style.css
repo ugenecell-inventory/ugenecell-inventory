@@ -416,6 +416,8 @@ dialog.modal .picker-list { position: static; margin-top: 4px; max-height: 220px
 #ord-direct-more[hidden] { display: none; }
 .ord-dup { margin-top: 8px; padding: 8px 10px; border-radius: var(--radius-sm); background: #fff4e5; border: 1px solid #f5c58a; color: #7a4a00; line-height: 1.6; }
 .ord-dup[hidden] { display: none; }
+.return-pick { display: grid; gap: 8px; margin-top: 10px; }
+.return-pick .radio span { display: block; }
 .recent-list li { display: flex; gap: 10px; align-items: center; }
 label[hidden] { display: none; }
 .fefo-head { padding: 4px 6px 8px; }

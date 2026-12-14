@@ -116,6 +116,7 @@ export const ACTIONS = {
     body: rowSummary(r) + qtyField(r, '폐기 수량', r.qty) + `<label>사유<input name="note" maxlength="200" placeholder="유효기간 만료, 오염 등"></label>`,
     onSubmit: async (f, d) => (await confirmNotCounting([r.location_id])) ? api().rpc('consume', { p_lot: r.lot_id, p_location: r.location_id, p_qty: Number(d.qty), p_note: d.note, p_type: '폐기' }) : false,
   }) },
+  returnBack: { label: '반납(미사용분)', run: (r) => returnFromStock(r) },
   trace: { label: 'Lot 추적', run: (r) => { location.hash = `#/history?lot=${r.lot_id}`; return Promise.resolve(undefined); } },
   again: { label: '다시 입고', run: (r) => { location.hash = `#/receive?product=${r.product_id}&loc=${r.location_id}`; return Promise.resolve(undefined); } },
   editLot: { label: 'Lot 정보 수정', run: (r) => modal({
@@ -131,9 +132,65 @@ export const ACTIONS = {
   }) },
 };
 
+// ---------- 반납: 출고했지만 쓰지 않은(미개봉) 것을 원래 Lot · 위치로 되돌림 ----------
+export const RETURN_SCHEMA = 14;
+export const returnReady = () => store.schemaVersion >= RETURN_SCHEMA;
+// 반납할 수 있는 남은 수량 (출고 기록 한 건 기준). 출고가 아니거나 실사에서 처리된 출고는 0
+export function returnableQty(t) {
+  if (!t || t.type !== '출고' || t.purpose === '실사 확인') return 0;
+  return Math.max(0, Math.round((Number(t.qty) - Number(t.returned_qty || 0)) * 1e6) / 1e6);
+}
+
+// t = list_transactions 의 출고 기록 한 줄
+export async function openReturn(t) {
+  const left = returnableQty(t);
+  if (!(left > 0)) { toast('반납할 수 있는 수량이 없습니다.', 'error'); return false; }
+  const mine = t.user_id === store.me?.id;
+  const ok = await modal({
+    title: '반납 (미사용분)', submitLabel: '반납',
+    body: `<div class="summary">
+        <div><b>${esc(t.product_name)}</b> <span class="muted">${esc(t.company)} · ${esc(t.cat_no)}</span></div>
+        <div>Lot <b>${esc(t.lot_no || '-')}</b> · ${statusBadge(t.status)}</div>
+        <div>출고 <b>${fmtQty(t.qty)} ${esc(t.unit)}</b> · ${esc(t.user_name || '-')} · ${esc(String(t.created_at).slice(0, 10))}${Number(t.returned_qty) > 0 ? ` · 이미 반납 ${fmtQty(t.returned_qty)}` : ''}</div>
+        <div>되돌릴 위치 <b>${esc(t.from_path || '-')}</b></div>
+      </div>
+      <p class="hint"><b>쓰지 않은 미개봉 제품만</b> 반납하세요. 원래 Lot과 원래 위치로 수량이 되돌아가고, 기록에는 입고가 아닌 <b>반납</b>으로 남습니다. 개봉했거나 일부 쓴 것은 반납 대상이 아닙니다.</p>
+      <label><span>반납 수량 (${esc(t.unit)}) <small class="muted">최대 ${fmtQty(left)}</small></span>
+        <input name="qty" type="number" step="any" min="0" max="${left}" required value="${left === 1 ? 1 : ''}" inputmode="decimal"></label>
+      <label>사유${mine ? '' : ' *'}<input name="note" maxlength="200" ${mine ? '' : 'required'} placeholder="${mine ? '예: 미사용 (선택)' : '다른 사람의 출고는 사유 필수'}"></label>`,
+    onSubmit: async (f, d) => (await confirmNotCounting([t.from_location_id]))
+      ? api().rpc('return_stock', { p_tx: t.id, p_qty: Number(d.qty), p_note: d.note }) : false,
+  });
+  if (ok === undefined) return false;
+  toast('반납 처리했습니다.');
+  return true;
+}
+
+// 재고 줄에서: 이 Lot · 이 위치의 최근 출고 중 반납할 수 있는 것을 골라 반납
+async function returnFromStock(r) {
+  if (!returnReady()) { toast('DB 갱신 후 쓸 수 있습니다. (관리 > 시스템)', 'error'); return undefined; }
+  const since = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+  const list = (await api().rpc('list_transactions', { p_from: since, p_product: r.product_id, p_limit: 2000 }))
+    .filter((t) => Number(t.lot_id) === Number(r.lot_id) && Number(t.from_location_id) === Number(r.location_id) && returnableQty(t) > 0);
+  if (!list.length) { toast('이 재고에서 최근 90일 안에 출고한 기록이 없습니다. 기록 화면에서 출고 건을 찾아 반납하세요.', 'error'); return undefined; }
+  let pick = list[0];
+  if (list.length > 1) {
+    const id = await modal({
+      title: '어느 출고를 반납합니까?', submitLabel: '다음',
+      body: rowSummary(r) + `<div class="return-pick">${list.slice(0, 20).map((t, i) => `<label class="radio"><input type="radio" name="tx" value="${t.id}" ${i ? '' : 'checked'}>
+        <span><b>${fmtQty(t.qty)} ${esc(t.unit)}</b> 출고 · ${esc(t.user_name || '-')} · ${esc(String(t.created_at).slice(0, 10))}
+          <span class="muted small">${t.purpose ? esc(t.purpose) + ' · ' : ''}반납 가능 ${fmtQty(returnableQty(t))}</span></span></label>`).join('')}</div>`,
+      onSubmit: (f, d) => Number(d.tx),
+    });
+    if (id === undefined) return undefined;
+    pick = list.find((t) => Number(t.id) === Number(id));
+  }
+  return (await openReturn(pick)) ? true : undefined;
+}
+
 export async function runAction(key, row, toId) {
   const ok = await ACTIONS[key].run(row, toId);
-  if (ok !== undefined) toast(`${ACTIONS[key].label} 완료`);
+  if (ok !== undefined && key !== 'returnBack') toast(`${ACTIONS[key].label} 완료`);
   return ok !== undefined;
 }
 

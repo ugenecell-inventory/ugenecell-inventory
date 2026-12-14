@@ -101,13 +101,13 @@ export function txRows(tx) {
     일시: fmtDateTime(t.created_at), 유형: t.type, 제품명: t.product_name, 회사: t.company, 'Cat#': t.cat_no, Lot: t.lot_no,
     수량: num(t.qty), 단위: t.unit, '소분 결과': t.type === '소분' ? `${num(t.child_qty)} ${t.child_unit}` : '', '용도/프로젝트': t.purpose || '',
     출발위치: t.from_path ?? '', 도착위치: t.to_path && t.to_path !== t.from_path ? t.to_path : '', 비고: t.note, 사용자: t.user_name,
-    _tone: t.type === '폐기' ? 'red' : t.type === '입고' ? 'green' : t.type === '실사조정' ? 'orange' : null,
+    _tone: t.type === '폐기' ? 'red' : t.type === '입고' ? 'green' : t.type === '실사조정' ? 'orange' : t.type === '반납' ? 'blue' : null,
   }));
 }
 export async function exportTransactions(tx, from, to) {
   await exportXlsx(`입출고기록_${from || '처음'}_${to || today()}.xlsx`, [
     { name: '기록', title: `입출고 기록 (${from || '처음'} ~ ${to || today()})`, rows: txRows(tx), freezeCols: 3,
-      center: ['유형', '단위', '사용자'], note: '초록 = 입고, 주황 = 실사조정, 빨강 = 폐기' },
+      center: ['유형', '단위', '사용자'], note: '초록 = 입고, 파랑 = 반납, 주황 = 실사조정, 빨강 = 폐기' },
   ]);
 }
 
@@ -248,7 +248,7 @@ export async function exportLotTrace(tr) {
       '결과(소분·상태)': e.child_lot_id ? `${num(e.child_qty)} ${e.child_unit} (${lotName.get(Number(e.child_lot_id)) || ''})` : '',
       출발위치: e.from_path || '', 도착위치: e.to_path && e.to_path !== e.from_path ? e.to_path : '', '용도/프로젝트': e.purpose || '',
       비고: e.note || '', 사용자: e.user_name || '',
-      _tone: e.type === '입고' ? 'green' : e.type === '폐기' ? 'red' : e.type === '실사조정' ? 'orange' : null } })),
+      _tone: e.type === '입고' ? 'green' : e.type === '폐기' ? 'red' : e.type === '실사조정' ? 'orange' : e.type === '반납' ? 'blue' : null } })),
     ...tr.audits.map((a) => ({ at: a.created_at, row: {
       일시: fmtDateTime(a.created_at), 구분: '정보 수정', Lot: lotName.get(Number(a.entity_id)) || '', 수량: '', 단위: '', '결과(소분·상태)': '',
       출발위치: '', 도착위치: '', '용도/프로젝트': '', 비고: (a.detail || '').replaceAll(' / ', '\n'), 사용자: a.user_name || '', _tone: 'blue' } })),

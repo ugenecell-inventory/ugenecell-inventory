@@ -21,6 +21,52 @@ test('입고 10 → 출고 3 → 실사 보정 8: 수량, 기록, 장부 일치'
   assert.ok(await t.ledgerOk(), '기록 합계 = 현재 재고');
 });
 
+test('반납: 출고한 것 중 미사용분을 원래 Lot·위치로 되돌림 (출고 수량까지만, 기록은 반납)', async () => {
+  const t = await setupDb();
+  const a = await t.loc('A');
+  const pid = await t.product({ name: 'Kit', company: 'Q', cat_no: 'K1', min_stock: 3 });
+  const lot = await t.rpc('receive', { p: { product_id: pid, lot_no: 'L1', qty: 5, location_id: a } });
+  await t.rpc('consume', { p_lot: lot, p_location: a, p_qty: 3, p_note: '', p_type: '출고', p_purpose: 'QC' });
+  const out = (await t.rpc('list_transactions', { p_product: pid })).find((x) => x.type === '출고');
+  assert.equal(Number(out.returned_qty), 0);
+  assert.equal(Number(out.from_location_id), a);
+  // 본인 출고는 사유 없이 1개 반납
+  const r1 = await t.rpc('return_stock', { p_tx: out.id, p_qty: 1 });
+  assert.deepEqual([Number(r1.returned), Number(r1.left)], [1, 2]);
+  assert.equal(await t.qtyAt(lot, a), 3);
+  let tx = await t.rpc('list_transactions', { p_product: pid });
+  const ret = tx.find((x) => x.type === '반납');
+  assert.equal(Number(ret.ref_tx_id), Number(out.id));
+  assert.equal(ret.purpose, 'QC', '용도는 원래 출고를 따라감');
+  assert.equal(ret.to_path, 'A'); assert.equal(Number(ret.lot_id), Number(lot));
+  assert.equal(Number(tx.find((x) => x.type === '출고').returned_qty), 1);
+  // 출고 수량을 넘는 반납은 거부 (나눠서 해도 합계 기준)
+  await rejects(t.rpc('return_stock', { p_tx: out.id, p_qty: 3 }), /2 ea까지|까지입니다/);
+  await rejects(t.rpc('return_stock', { p_tx: out.id, p_qty: 0 }), /0보다/);
+  // 다른 사람의 출고는 사유 필수
+  t.as('member');
+  await rejects(t.rpc('return_stock', { p_tx: out.id, p_qty: 1 }), /사유/);
+  await t.rpc('return_stock', { p_tx: out.id, p_qty: 2, p_note: '실험 취소' });
+  assert.equal(await t.qtyAt(lot, a), 5);
+  await rejects(t.rpc('return_stock', { p_tx: out.id, p_qty: 1, p_note: 'x' }), /이미 모두 반납/);
+  // 출고가 아닌 기록, 없는 기록은 거부
+  await rejects(t.rpc('return_stock', { p_tx: ret.id, p_qty: 1, p_note: 'x' }), /출고 기록만/);
+  await rejects(t.rpc('return_stock', { p_tx: 999999, p_qty: 1 }), /찾을 수 없습니다/);
+  // Lot 추적에도 반납이 원래 출고와 연결되어 보이고, 장부 대조가 맞음
+  const tr = await t.rpc('lot_trace', { p_lot: lot });
+  assert.deepEqual(tr.events.map((e) => e.type), ['입고', '출고', '반납', '반납']);
+  assert.equal(Number(tr.events[2].ref_tx_id), Number(out.id));
+  assert.ok(await t.ledgerOk());
+  // 다 써서 재고 줄이 없어진 Lot 도 반납하면 다시 생김
+  t.as('admin');
+  await t.rpc('consume', { p_lot: lot, p_location: a, p_qty: 5 });
+  assert.equal(await t.qtyAt(lot, a), 0);
+  const out2 = (await t.rpc('list_transactions', { p_product: pid })).find((x) => x.type === '출고' && Number(x.qty) === 5);
+  await t.rpc('return_stock', { p_tx: out2.id, p_qty: 1 });
+  assert.equal(await t.qtyAt(lot, a), 1);
+  assert.ok(await t.ledgerOk());
+});
+
 test('재고 부족/잘못된 수량은 거부되고 아무것도 바뀌지 않음', async () => {
   const t = await setupDb();
   const a = await t.loc('A');

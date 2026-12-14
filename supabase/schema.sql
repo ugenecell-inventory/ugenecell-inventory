@@ -205,7 +205,7 @@ create table if not exists public.transactions (
   id               bigint generated always as identity primary key,
   created_at       timestamptz not null default now(),
   user_id          uuid references public.profiles(id),
-  type             text not null check (type in ('입고','출고','이동','소분','상태변경','실사조정','폐기')),
+  type             text not null check (type in ('입고','출고','이동','소분','상태변경','실사조정','폐기','반납')),
   product_id       bigint references public.products(id),
   lot_id           bigint references public.lots(id),
   from_location_id bigint references public.locations(id),
@@ -299,6 +299,11 @@ create index if not exists order_events_order_idx on public.order_events(order_i
 alter table public.transactions add column if not exists order_id bigint references public.orders(id);
 -- 출고 용도/프로젝트 (어느 실험·검사에 썼는지)
 alter table public.transactions add column if not exists purpose text not null default '';
+-- 반납: 출고했지만 쓰지 않은(미개봉) 것을 원래 Lot · 위치로 되돌림. ref_tx_id = 원래 출고 기록
+alter table public.transactions add column if not exists ref_tx_id bigint references public.transactions(id);
+create index if not exists tx_ref_idx on public.transactions(ref_tx_id) where ref_tx_id is not null;
+alter table public.transactions drop constraint if exists transactions_type_check;
+alter table public.transactions add constraint transactions_type_check check (type in ('입고','출고','이동','소분','상태변경','실사조정','폐기','반납'));
 
 alter table public.orders       enable row level security;
 alter table public.order_events enable row level security;
@@ -564,7 +569,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 13 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 14 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -629,6 +634,8 @@ begin
   return coalesce((
     select jsonb_agg(row_to_json(x)::jsonb order by x.created_at desc, x.id desc) from (
       select t.id, t.created_at, t.type, t.qty, t.child_qty, t.note, t.purpose, t.lot_id, t.child_lot_id, t.order_id,
+             t.user_id, t.from_location_id, t.ref_tx_id,
+             case when t.type = '출고' then (select coalesce(sum(r.qty), 0) from public.transactions r where r.ref_tx_id = t.id and r.type = '반납') end as returned_qty,
              u.name as user_name, p.id as product_id, p.name as product_name, p.company, p.cat_no,
              l.lot_no, l.unit, l.status, cl.unit as child_unit,
              public.location_path(t.from_location_id) as from_path,
@@ -1148,6 +1155,40 @@ begin
   values (me.id, p_type, v_prod, p_lot, p_location, p_qty, coalesce(p_note,''), trim(coalesce(p_purpose,'')));
 end $$;
 
+-- 반납: 출고 기록 하나를 골라, 쓰지 않은 수량을 원래 Lot · 원래 위치로 되돌림 (입고와 구분되는 '반납' 기록, 원래 출고와 연결)
+--  · 그 출고의 수량까지만 (여러 번 나눠도 합계가 넘지 않음)  · 다른 사람의 출고는 사유 필수  · 실사에서 처리된 출고는 대상 아님
+create or replace function public.return_stock(p_tx bigint, p_qty numeric, p_note text default '') returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare me public.profiles := public._me(); t public.transactions; v_prod bigint; v_done numeric; v_left numeric; v_unit text;
+begin
+  perform public._check_qty(p_qty);
+  select * into t from public.transactions where id = p_tx;
+  if t.id is null then raise exception '출고 기록을 찾을 수 없습니다.'; end if;
+  if t.type <> '출고' then raise exception '출고 기록만 반납할 수 있습니다. (이 기록: %)', t.type; end if;
+  if t.purpose = '실사 확인' then raise exception '실사에서 처리된 출고는 반납할 수 없습니다. 수량이 다르면 실사로 맞추세요.'; end if;
+  select product_id, unit into v_prod, v_unit from public.lots where id = t.lot_id for update;   -- 같은 Lot의 반납을 한 줄로 세움
+  if v_prod is null then raise exception '재고단위를 찾을 수 없습니다.'; end if;
+  select coalesce(sum(qty), 0) into v_done from public.transactions where ref_tx_id = t.id and type = '반납';
+  v_left := t.qty - v_done;
+  if v_left <= 0 then raise exception '이 출고는 이미 모두 반납되었습니다. (출고 % %)', public._fmt_num(t.qty), v_unit; end if;
+  if p_qty > v_left then
+    raise exception '반납할 수 있는 수량은 % %까지입니다. (출고 %, 이미 반납 %)',
+      public._fmt_num(v_left), v_unit, public._fmt_num(t.qty), public._fmt_num(v_done);
+  end if;
+  if t.user_id is distinct from me.id and trim(coalesce(p_note,'')) = '' then
+    raise exception '다른 사람의 출고를 반납할 때는 사유를 적어 주세요.';
+  end if;
+  if not exists (select 1 from public.locations where id = t.from_location_id and active) then
+    raise exception '원래 위치 "%"이(가) 숨김 상태라 되돌릴 수 없습니다. 관리 > 보관위치에서 복원한 뒤 다시 하거나, 다른 위치에 입고로 넣어 주세요.',
+      public.location_path(t.from_location_id);
+  end if;
+  perform public._add_stock(t.lot_id, t.from_location_id, p_qty);
+  insert into public.transactions(user_id, type, product_id, lot_id, to_location_id, qty, note, purpose, ref_tx_id)
+  values (me.id, '반납', v_prod, t.lot_id, t.from_location_id, p_qty, trim(coalesce(p_note,'')), t.purpose, t.id);
+  perform public._refresh_acks(v_prod);
+  return jsonb_build_object('returned', p_qty, 'left', v_left - p_qty);
+end $$;
+
 -- 위치 이동
 create or replace function public.move_stock(p_lot bigint, p_from bigint, p_to bigint, p_qty numeric, p_note text default '')
 returns void
@@ -1280,7 +1321,7 @@ declare bad jsonb; n int;
 begin
   perform public._me();
   with mv(lot_id, loc, q) as (
-    select lot_id, to_location_id, qty from public.transactions where type = '입고'
+    select lot_id, to_location_id, qty from public.transactions where type in ('입고','반납')
     union all select lot_id, from_location_id, -qty from public.transactions where type in ('출고','폐기','이동','소분','상태변경')
     union all select lot_id, to_location_id, qty from public.transactions where type = '이동'
     union all select child_lot_id, to_location_id, child_qty from public.transactions where type in ('소분','상태변경')
@@ -1935,7 +1976,7 @@ begin
              from public.lots l where l.id = any(fam)),
     'events', coalesce((select jsonb_agg(jsonb_build_object('id', t.id, 'created_at', t.created_at, 'type', t.type,
                'lot_id', t.lot_id, 'child_lot_id', t.child_lot_id, 'qty', t.qty, 'child_qty', t.child_qty,
-               'unit', l.unit, 'child_unit', cl.unit, 'note', t.note, 'purpose', t.purpose, 'order_id', t.order_id,
+               'unit', l.unit, 'child_unit', cl.unit, 'note', t.note, 'purpose', t.purpose, 'order_id', t.order_id, 'ref_tx_id', t.ref_tx_id,
                'from_path', public.location_path(t.from_location_id), 'to_path', public.location_path(t.to_location_id),
                'user_name', (select name from public.profiles where id = t.user_id)) order by t.created_at, t.id)
              from public.transactions t join public.lots l on l.id = t.lot_id left join public.lots cl on cl.id = t.child_lot_id
@@ -2814,7 +2855,7 @@ declare f regprocedure;
     -- 공통
     'bootstrap','update_my_name','change_my_password','list_categories','list_people','list_purposes',
     -- 재고·제품
-    'list_products','list_stock','save_product','link_gtin','receive','consume','move_stock','aliquot','change_status',
+    'list_products','list_stock','save_product','link_gtin','receive','consume','return_stock','move_stock','aliquot','change_status',
     'adjust_stock','fefo_plan','issue_fefo','update_lot','search_lots','lot_trace','import_rows','product_units',
     -- 기록·경고·실사
     'list_transactions','list_audit','get_alerts','ack_alert','unack_alert','ledger_check',

@@ -4,7 +4,7 @@ import { icon } from '../icons.js';
 import { openFefoIssue, scanAndIssue } from '../actions.js';
 import { equipmentReady, equipmentCounts, scanEquipment } from '../equipment.js';
 
-export const TYPE_COLOR = { 입고: 'green', 출고: 'blue', 이동: 'gray', 소분: 'purple', 상태변경: 'gray', 실사조정: 'orange', 폐기: 'red' };
+export const TYPE_COLOR = { 입고: 'green', 출고: 'blue', 이동: 'gray', 소분: 'purple', 상태변경: 'gray', 실사조정: 'orange', 폐기: 'red', 반납: 'green' };
 
 export async function render(root) {
   const [products, stock, alertsRaw, tx, orders] = await Promise.all([
