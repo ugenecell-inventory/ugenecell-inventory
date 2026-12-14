@@ -2,6 +2,8 @@
 import { store, $, fmtDate } from './ui.js';
 
 export const BOARD_SCHEMA = 15;   // 이 DB 버전부터 게시판 사용 가능
+export const BOARD_HIDE_SCHEMA = 16;   // 이 DB 버전부터 관리자 가리기 가능
+export const hideReady = () => store.schemaVersion >= BOARD_HIDE_SCHEMA;
 export const boardReady = () => store.schemaVersion >= BOARD_SCHEMA;
 
 export const REQ_KINDS = ['기능 요청', '오류 신고', '자료 수정'];
@@ -28,7 +30,7 @@ export function filterRequests(list, f = {}, meId = null) {
 export function similarRequests(list, title, { limit = 5, skipId = null } = {}) {
   const words = [...new Set(String(title || '').toLowerCase().split(/[\s,.·:;()[\]"']+/).filter((w) => w.length >= 2))];
   if (!words.length) return [];
-  return (list || []).filter((r) => r.status !== '취소' && r.id !== skipId)
+  return (list || []).filter((r) => r.status !== '취소' && !r.hidden && r.id !== skipId)
     .map((r) => ({ r, n: words.filter((w) => `${r.title} ${r.body}`.toLowerCase().includes(w)).length }))
     .filter((x) => x.n > 0)
     .sort((a, b) => b.n - a.n || b.r.id - a.r.id)
@@ -38,7 +40,7 @@ export function similarRequests(list, title, { limit = 5, skipId = null } = {}) 
 // 엑셀용 줄
 export function requestRows(list) {
   return (list || []).map((r) => ({
-    번호: r.id, 상태: r.status, 종류: r.kind, 제목: r.title, 내용: r.body, 요청자: r.requester || '', 요청일: fmtDate(r.created_at),
+    번호: r.id, 상태: r.hidden ? `${r.status} (가림)` : r.status, 종류: r.kind, 제목: r.title, 내용: r.body, 요청자: r.requester || '', 요청일: fmtDate(r.created_at),
     '나도 필요함': Number(r.votes) || 0, 댓글: Number(r.comments) || 0, '처리 내용': r.status_note || '', 처리자: r.handler || '', 처리일: r.handled_at ? fmtDate(r.handled_at) : '',
     _tone: r.status === '완료' ? 'green' : r.status === '접수' ? 'orange' : r.status === '진행 중' ? 'blue' : null,
   }));

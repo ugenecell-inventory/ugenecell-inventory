@@ -1,3 +1,3 @@
 // tools/stamp.mjs 가 만드는 파일 (직접 고치지 않음)
-export const APP_VERSION = '04f9eeaf33';   // 사이트 파일 내용의 지문
-export const SCHEMA_VERSION = 15;        // 이 코드가 기대하는 DB 버전 (supabase/schema.sql 의 _schema_version)
+export const APP_VERSION = '54af1d361b';   // 사이트 파일 내용의 지문
+export const SCHEMA_VERSION = 16;        // 이 코드가 기대하는 DB 버전 (supabase/schema.sql 의 _schema_version)

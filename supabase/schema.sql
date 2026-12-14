@@ -569,7 +569,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 15 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 16 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -2883,6 +2883,19 @@ create table if not exists public.board_notice_reads (
   read_at    timestamptz not null default now(),
   primary key (notice_id, user_id)
 );
+-- 가리기 (DB 버전 16): 개인정보를 잘못 적었거나 잘못 올린 글을 관리자가 가림. 지우지는 않고, 일반 사용자에게는 내용을 보내지 않음. 되돌릴 수 있음
+alter table public.board_requests add column if not exists hidden boolean not null default false;
+alter table public.board_requests add column if not exists hidden_note text not null default '';
+alter table public.board_requests add column if not exists hidden_by uuid references public.profiles(id);
+alter table public.board_requests add column if not exists hidden_at timestamptz;
+-- 댓글 · 기록은 고칠 수 없으므로, 가린 댓글은 따로 적어 둠 (가리기 취소 = 이 줄을 지움)
+create table if not exists public.board_hidden_comments (
+  comment_id  bigint primary key references public.board_comments(id),
+  user_id     uuid references public.profiles(id),
+  created_at  timestamptz not null default now(),
+  note        text not null default ''
+);
+alter table public.board_hidden_comments enable row level security;
 alter table public.board_requests     enable row level security;
 alter table public.board_comments     enable row level security;
 alter table public.board_votes        enable row level security;
@@ -2915,9 +2928,12 @@ do $$ begin
   end if;
 end $$;
 
+drop function if exists public._board_request_json(public.board_requests, uuid);
 create or replace function public._board_request_json(r public.board_requests, p_me uuid) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
+    'hidden', r.hidden, 'hidden_note', r.hidden_note, 'hidden_at', r.hidden_at,
+    'hidden_by', (select name from public.profiles where id = r.hidden_by),
     'id', r.id, 'created_at', r.created_at, 'updated_at', r.updated_at, 'user_id', r.user_id,
     'requester', (select name from public.profiles where id = r.user_id),
     'kind', r.kind, 'title', r.title, 'body', r.body, 'status', r.status, 'status_note', r.status_note,
@@ -2932,7 +2948,8 @@ language plpgsql stable security definer set search_path = public as $$
 declare me public.profiles := public._me();
 begin
   return jsonb_build_object(
-    'requests', coalesce((select jsonb_agg(public._board_request_json(r, me.id) order by r.id desc) from public.board_requests r), '[]'),
+    'requests', coalesce((select jsonb_agg(public._board_request_json(r, me.id) order by r.id desc) from public.board_requests r
+                           where not r.hidden or me.role = 'admin'), '[]'),
     'notices', coalesce((select jsonb_agg(jsonb_build_object(
         'id', n.id, 'created_at', n.created_at, 'kind', n.kind, 'title', n.title, 'body', n.body,
         'effective_date', n.effective_date, 'request_id', n.request_id, 'active', n.active,
@@ -2950,7 +2967,7 @@ begin
   return jsonb_build_object(
     'unread', (select count(*) from public.board_notices n where n.active
                  and not exists (select 1 from public.board_notice_reads x where x.notice_id = n.id and x.user_id = me.id)),
-    'open', case when me.role = 'admin' then (select count(*) from public.board_requests where status = '접수') else 0 end,
+    'open', case when me.role = 'admin' then (select count(*) from public.board_requests where status = '접수' and not hidden) else 0 end,
     'notices', coalesce((select jsonb_agg(jsonb_build_object('id', n.id, 'title', n.title, 'body', n.body, 'created_at', n.created_at,
                  'author', (select name from public.profiles where id = n.user_id)) order by n.id desc)
                from public.board_notices n where n.active and n.kind = '공지'
@@ -2963,10 +2980,15 @@ declare me public.profiles := public._me(); r public.board_requests;
 begin
   select * into r from public.board_requests where id = p_id;
   if r.id is null then raise exception '요청을 찾을 수 없습니다.'; end if;
+  if r.hidden and me.role <> 'admin' then raise exception '관리자가 가린 요청입니다.'; end if;
   return public._board_request_json(r, me.id) || jsonb_build_object(
-    'log', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'created_at', c.created_at, 'kind', c.kind, 'body', c.body,
+    'log', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'created_at', c.created_at, 'kind', c.kind,
+               'hidden', h.comment_id is not null,
+               'hidden_note', case when me.role = 'admin' then h.note end,
+               'body', case when h.comment_id is not null and me.role <> 'admin' then '' else c.body end,   -- 가린 댓글의 내용은 일반 사용자에게 보내지 않음
                'user_name', (select name from public.profiles where id = c.user_id)) order by c.id)
-             from public.board_comments c where c.request_id = r.id), '[]'),
+             from public.board_comments c left join public.board_hidden_comments h on h.comment_id = c.id
+             where c.request_id = r.id), '[]'),
     'notice_id', (select max(id) from public.board_notices where request_id = r.id));
 end $$;
 
@@ -2987,6 +3009,7 @@ begin
   end if;
   select * into r from public.board_requests where id = v_id for update;
   if r.id is null then raise exception '요청을 찾을 수 없습니다.'; end if;
+  if r.hidden then raise exception '관리자가 가린 요청입니다. 필요하면 새 요청으로 올려 주세요.'; end if;
   if r.user_id is distinct from me.id then raise exception '본인이 쓴 요청만 수정할 수 있습니다. 덧붙일 내용은 댓글로 남겨 주세요.'; end if;
   if r.status <> '접수' then raise exception '접수 상태에서만 수정할 수 있습니다. (현재: %) 덧붙일 내용은 댓글로 남겨 주세요.', r.status; end if;
   v_diff := concat_ws(' / ',
@@ -3000,15 +3023,42 @@ begin
 end $$;
 
 -- p_action: vote(나도 필요함 켜기/끄기) | comment { body } | cancel { note } (요청자) | status { status, note, publish, publish_title } (관리자)
+--           hide { note } · unhide (관리자: 요청 가리기)  |  hide_comment { comment_id, note } · unhide_comment { comment_id } (관리자: 댓글 · 기록 가리기)
 create or replace function public.board_request_action(p_id bigint, p_action text, p jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare me public.profiles := public._me(); r public.board_requests;
   v_note text := trim(coalesce(p->>'note','')); v_body text := trim(coalesce(p->>'body','')); v_status text := trim(coalesce(p->>'status',''));
-  v_notice bigint;
+  v_notice bigint; v_cid bigint := nullif(p->>'comment_id','')::bigint;
 begin
   select * into r from public.board_requests where id = p_id for update;
   if r.id is null then raise exception '요청을 찾을 수 없습니다.'; end if;
   if length(v_note) > 1000 then raise exception '처리 내용(사유)은 1000자까지 쓸 수 있습니다.'; end if;
+  if p_action in ('hide','unhide','hide_comment','unhide_comment') then
+    if me.role <> 'admin' then raise exception '가리기는 관리자만 할 수 있습니다.'; end if;
+    if p_action in ('hide','hide_comment') and v_note = '' then raise exception '가리는 사유를 적어 주세요. (예: 개인정보 포함, 잘못 올림)'; end if;
+    if p_action = 'hide' then
+      if r.hidden then raise exception '이미 가린 요청입니다.'; end if;
+      update public.board_requests set hidden = true, hidden_note = v_note, hidden_by = me.id, hidden_at = now() where id = p_id;
+      insert into public.board_comments(request_id, user_id, kind, body) values (p_id, me.id, '상태', '요청 가림 / ' || v_note);
+    elsif p_action = 'unhide' then
+      if not r.hidden then raise exception '가린 요청이 아닙니다.'; end if;
+      update public.board_requests set hidden = false, hidden_note = '', hidden_by = null, hidden_at = null where id = p_id;
+      insert into public.board_comments(request_id, user_id, kind, body) values (p_id, me.id, '상태', '요청 가리기 취소');
+    else
+      if not exists (select 1 from public.board_comments where id = v_cid and request_id = p_id) then raise exception '댓글을 찾을 수 없습니다.'; end if;
+      if p_action = 'hide_comment' then
+        if exists (select 1 from public.board_hidden_comments where comment_id = v_cid) then raise exception '이미 가린 글입니다.'; end if;
+        insert into public.board_hidden_comments(comment_id, user_id, note) values (v_cid, me.id, v_note);
+        insert into public.board_comments(request_id, user_id, kind, body) values (p_id, me.id, '상태', '글 하나를 가림 / ' || v_note);
+      else
+        delete from public.board_hidden_comments where comment_id = v_cid;
+        if not found then raise exception '가린 글이 아닙니다.'; end if;
+        insert into public.board_comments(request_id, user_id, kind, body) values (p_id, me.id, '상태', '글 가리기 취소');
+      end if;
+    end if;
+    return jsonb_build_object('id', p_id);
+  end if;
+  if r.hidden and me.role <> 'admin' then raise exception '관리자가 가린 요청입니다.'; end if;
   if p_action = 'vote' then
     if r.user_id is not distinct from me.id then raise exception '본인이 쓴 요청에는 누를 수 없습니다.'; end if;
     if r.status not in ('접수','진행 중') then raise exception '이미 끝난 요청입니다. (현재: %)', r.status; end if;

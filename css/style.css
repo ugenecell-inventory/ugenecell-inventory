@@ -427,6 +427,8 @@ dialog.modal .picker-list { position: static; margin-top: 4px; max-height: 220px
 .board-similar { margin: 2px 0 8px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--orange-soft); line-height: 1.8; }
 .board-similar[hidden] { display: none; }
 .board-notices li.inactive { opacity: .55; }
+.board-hidden > td, .board-hidden > .grow { opacity: .55; }
+.timeline li .btn.xs { align-self: flex-start; flex: none; }
 .board-notices .actions { display: flex; gap: 6px; align-self: flex-start; flex: none; }
 #bd-table tr.clickable { cursor: pointer; }
 .notice-strip { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; margin-bottom: 12px; border-radius: var(--radius-sm); background: var(--orange-soft); border: 1px solid var(--line); }

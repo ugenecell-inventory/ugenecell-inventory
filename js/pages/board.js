@@ -1,7 +1,7 @@
 // 게시판: 요청(기능 요청 · 오류 신고 · 자료 수정) / 공지 · 변경 내역
 import { store, esc, $, $$, fmtDate, fmtDateTime, today, options, modal, toast, debounce, hashParam } from '../ui.js';
 import { icon } from '../icons.js';
-import { boardReady, BOARD_SCHEMA, REQ_KINDS, REQ_KIND_CLS, REQ_STATUS_CLS, REQ_GROUPS, filterRequests, similarRequests, requestRows, refreshBoardBadge } from '../board.js';
+import { boardReady, BOARD_SCHEMA, REQ_KINDS, REQ_KIND_CLS, REQ_STATUS_CLS, REQ_GROUPS, filterRequests, similarRequests, requestRows, refreshBoardBadge, hideReady } from '../board.js';
 
 const api = () => store.api;
 const isAdmin = () => store.me?.role === 'admin';
@@ -68,6 +68,16 @@ async function changeStatus(r, to) {
   return true;
 }
 
+// 가리기 (관리자): 지우지 않고 일반 사용자에게 내용을 보이지 않게 함. 되돌릴 수 있음
+async function askHide(r, what) {
+  return (await modal({ title: `${what} 가리기`, submitLabel: '가리기', danger: true,
+    body: `<div class="summary small"><b>#${r.id} ${esc(r.title)}</b></div>
+      <p class="hint">${what === '요청' ? '가린 요청은 일반 사용자의 목록에서 빠지고 열 수 없습니다.' : '가린 글은 일반 사용자에게 "관리자가 가린 글입니다"로만 보입니다.'}
+        지워지지는 않고, 관리자는 계속 볼 수 있으며 <b>가리기 취소</b>로 되돌릴 수 있습니다.</p>
+      <label>사유 *<input name="note" required maxlength="200" placeholder="예: 개인정보 포함, 잘못 올림, 중복"></label>`,
+    onSubmit: (f, d) => d.note }));
+}
+
 async function showRequest(id, all, onChange) {
   for (;;) {
     let r;
@@ -78,6 +88,7 @@ async function showRequest(id, all, onChange) {
     await modal({
       title: `요청 #${r.id}`, cancelLabel: '닫기', wide: true,
       body: `
+        ${r.hidden ? `<div class="warn-box">${icon('alert', 16)}<div><b>가린 요청입니다.</b> 일반 사용자에게는 보이지 않습니다. 사유: ${esc(r.hidden_note || '-')} · ${esc(r.hidden_by || '')} · ${fmtDate(r.hidden_at)}</div></div>` : ''}
         <div class="board-head">${statusBadge(r.status)} ${kindBadge(r.kind)} <b class="board-title">${esc(r.title)}</b></div>
         <div class="muted small">${esc(r.requester || '-')} · ${fmtDateTime(r.created_at)}</div>
         ${r.body ? text(r.body) : '<p class="muted small">(내용 없음)</p>'}
@@ -89,12 +100,16 @@ async function showRequest(id, all, onChange) {
           ${mine && r.status === '접수' ? '<button type="button" class="btn sm" data-ba="edit">수정</button>' : ''}
           ${mine && open ? '<button type="button" class="btn sm" data-ba="cancel">요청 취소</button>' : ''}
           ${isAdmin() ? (STATUS_BTNS[r.status] || []).map(([to, label, cls]) => `<button type="button" class="btn sm ${cls}" data-ba="status" data-to="${to}">${label}</button>`).join('') : ''}
+          ${isAdmin() && hideReady() ? `<button type="button" class="btn sm ghost" data-ba="${r.hidden ? 'unhide' : 'hide'}">${r.hidden ? '가리기 취소' : '가리기'}</button>` : ''}
         </div>
         <h4>진행 기록 · 댓글</h4>
-        ${r.log.length ? `<ul class="timeline">${r.log.map((c) => `<li>
+        ${r.log.length ? `<ul class="timeline">${r.log.map((c) => `<li data-cid="${c.id}" class="${c.hidden ? 'board-hidden' : ''}">
           <span class="dot ${c.kind === '상태' ? 'blue' : c.kind === '수정' ? 'purple' : 'gray'}"></span>
-          <div class="grow">${c.kind === '댓글' ? '' : `<span class="badge ${c.kind === '상태' ? 'blue' : 'purple'}">${c.kind === '상태' ? '상태 변경' : '수정'}</span> `}
-            ${text(c.body)}<div class="muted small">${fmtDateTime(c.created_at)} · ${esc(c.user_name || '-')}</div></div></li>`).join('')}</ul>`
+          <div class="grow">${c.kind === '댓글' ? '' : `<span class="badge ${c.kind === '상태' ? 'blue' : 'purple'}">${c.kind === '상태' ? '처리 기록' : '수정'}</span> `}
+            ${c.hidden ? `<span class="badge gray">가림</span>${isAdmin() ? ` <span class="muted small">사유: ${esc(c.hidden_note || '-')}</span>` : ''}` : ''}
+            ${c.hidden && !isAdmin() ? '<div class="muted board-text">관리자가 가린 글입니다.</div>' : text(c.body)}
+            <div class="muted small">${fmtDateTime(c.created_at)} · ${esc(c.user_name || '-')}</div></div>
+          ${isAdmin() && hideReady() && c.kind !== '상태' ? `<button type="button" class="btn xs ghost" data-ba="${c.hidden ? 'unhide_comment' : 'hide_comment'}">${c.hidden ? '가리기 취소' : '가리기'}</button>` : ''}</li>`).join('')}</ul>`
           : '<p class="muted small">아직 댓글이 없습니다.</p>'}
         <label>댓글<textarea id="bd-comment" rows="2" maxlength="1000" placeholder="보충 설명이나 질문 (올린 댓글은 지울 수 없습니다)"></textarea></label>
         <div class="row-between"><span class="hint">${PRIVACY}</span><button type="button" class="btn sm primary" data-ba="comment">댓글 올리기</button></div>`,
@@ -108,6 +123,15 @@ async function showRequest(id, all, onChange) {
             const body = dlg.querySelector('#bd-comment').value.trim();
             if (!body) { toast('댓글 내용을 입력하세요.', 'error'); return; }
             await api().rpc('board_request_action', { p_id: r.id, p_action: 'comment', p: { body } }); ok = true;
+          } else if (b.dataset.ba === 'hide') {
+            const note = await askHide(r, '요청');
+            if (note !== undefined) { await api().rpc('board_request_action', { p_id: r.id, p_action: 'hide', p: { note } }); toast('요청을 가렸습니다.'); ok = true; }
+          } else if (b.dataset.ba === 'unhide') { await api().rpc('board_request_action', { p_id: r.id, p_action: 'unhide' }); toast('가리기를 취소했습니다.'); ok = true; }
+          else if (b.dataset.ba === 'hide_comment') {
+            const note = await askHide(r, '글');
+            if (note !== undefined) { await api().rpc('board_request_action', { p_id: r.id, p_action: 'hide_comment', p: { comment_id: Number(b.closest('[data-cid]').dataset.cid), note } }); toast('글을 가렸습니다.'); ok = true; }
+          } else if (b.dataset.ba === 'unhide_comment') {
+            await api().rpc('board_request_action', { p_id: r.id, p_action: 'unhide_comment', p: { comment_id: Number(b.closest('[data-cid]').dataset.cid) } }); toast('가리기를 취소했습니다.'); ok = true;
           } else if (b.dataset.ba === 'edit') ok = await openRequestForm(all, r);
           else if (b.dataset.ba === 'status') ok = await changeStatus(r, b.dataset.to);
           else if (b.dataset.ba === 'cancel') {
@@ -183,8 +207,8 @@ export async function render(root) {
       <p class="hint">생각나거나 불편한 점을 바로 적어 두세요. 관리자가 확인해 <b>접수 → 진행 중 → 완료</b>(또는 보류)로 표시합니다. 이미 있는 요청이면 새로 쓰지 말고 <b>나도 필요함</b>을 눌러 주세요.</p>
       <div class="table-wrap"><table class="table cardify" id="bd-table">
         <thead><tr><th>상태</th><th>종류</th><th>제목</th><th>요청</th><th class="num">나도 필요함</th><th>처리</th></tr></thead>
-        <tbody>${list.length ? list.map((r) => `<tr data-req="${r.id}" class="clickable">
-          <td data-label="상태">${statusBadge(r.status)}<div class="muted small">#${r.id}</div></td>
+        <tbody>${list.length ? list.map((r) => `<tr data-req="${r.id}" class="clickable ${r.hidden ? 'board-hidden' : ''}">
+          <td data-label="상태">${statusBadge(r.status)}${r.hidden ? ' <span class="badge gray" title="일반 사용자에게는 보이지 않습니다">가림</span>' : ''}<div class="muted small">#${r.id}</div></td>
           <td data-label="종류">${kindBadge(r.kind)}</td>
           <td class="card-title"><b>${esc(r.title)}</b>${Number(r.comments) ? ` <span class="muted small">댓글 ${r.comments}</span>` : ''}
             ${r.body ? `<div class="muted small board-clip">${esc(r.body)}</div>` : ''}</td>
