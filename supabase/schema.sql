@@ -564,7 +564,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 12 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 13 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -858,6 +858,7 @@ begin
 end $$;
 
 -- ---------- 주문 요청 / 발주 RPC -----------------------------------
+-- create_order 의 p.placed = true 이면 요청과 발주를 한 번에 처리 (추가 값: unit_price, po_no, expected_date)
 
 create or replace function public._order_event(p_order bigint, p_action text, p_note text) returns void
 language sql security definer set search_path = public as $$
@@ -914,6 +915,12 @@ begin
   returning id into v_id;
   perform public._order_event(v_id, '요청', public._fmt_num(v_qty) || ' ' || coalesce(prod.unit, trim(p->>'unit'))
     || case when coalesce(p->>'reason','') <> '' then ' / ' || (p->>'reason') else '' end);
+  -- 요청 없이 본인이 바로 주문한 경우: 요청 대기를 건너뛰고 같은 처리 안에서 발주까지 (이력에는 요청 + 발주 둘 다 남음)
+  if coalesce(nullif(p->>'placed','')::boolean, false) then
+    perform public.place_orders(jsonb_build_object(
+      'po_no', p->>'po_no', 'expected_date', p->>'expected_date', 'note', '요청 없이 바로 주문',
+      'items', jsonb_build_array(jsonb_build_object('id', v_id, 'unit_price', p->>'unit_price'))));
+  end if;
   return v_id;
 end $$;
 

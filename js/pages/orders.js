@@ -22,6 +22,15 @@ const isAdmin = () => store.me?.role === 'admin';
 const STATUS_CLS = { 요청: 'orange', 주문중: 'blue', 입고완료: 'green', 취소: 'gray', 삭제: 'red' };
 const EVENT_CLS = { 요청: 'orange', 발주: 'blue', 입고: 'green', 마감: 'green', 취소: 'gray', 수정: 'gray', '관리자 정정': 'purple', 삭제: 'red' };
 const state = { tab: 'request', q: '' };
+const DIRECT_SCHEMA = 13;   // 이 DB 버전부터 "이미 주문했습니다"(요청 + 발주 한 번에) 가능
+
+// 같은 제품의 진행 중(요청·주문중) 주문. key = { product_id } 또는 { company, cat_no }
+export function openOrdersFor(orders, key) {
+  const norm = (v) => String(v ?? '').trim().toLowerCase();
+  return (orders || []).filter((o) => ['요청', '주문중'].includes(o.status) && (
+    key.product_id ? Number(o.product_id) === Number(key.product_id)
+      : !!norm(key.cat_no) && norm(o.company) === norm(key.company) && norm(o.cat_no) === norm(key.cat_no)));
+}
 
 export const orderBadge = (s) => `<span class="badge ${STATUS_CLS[s] || 'gray'}">${esc(s)}</span>`;
 const won = (n) => (n === null || n === undefined || n === '' ? '' : Number(n).toLocaleString('ko-KR') + '원');
@@ -32,6 +41,7 @@ export async function openOrderRequest(preset = {}) {
   const label = (p) => `${p.name} | ${p.company} | ${p.cat_no}`;
   let product = products.find((p) => p.id === preset.product_id) || null;
   const suggested = preset.qty ?? (product && product.min_stock > 0 ? Math.max(1, Math.ceil(product.min_stock * 2 - availableOf(product) - Number(product.incoming || 0))) : '');
+  let placed = false;
   const id = await modal({
     title: '주문 요청', submitLabel: '요청하기', wide: true,
     body: `
@@ -62,9 +72,20 @@ export async function openOrderRequest(preset = {}) {
       </div>
       <label>요청 사유<input name="reason" maxlength="200" value="${esc(preset.reason || '')}" placeholder="예: 재고 부족, 신규 실험"></label>
       <div class="grid2">
-        <label>희망 구매처<input name="vendor" maxlength="100"></label>
+        <label><span id="ord-vendor-lab">희망 구매처</span><input name="vendor" maxlength="100"></label>
         <label>비고<input name="note" maxlength="200"></label>
-      </div>`,
+      </div>
+      ${store.schemaVersion >= DIRECT_SCHEMA ? `<div class="ord-direct">
+        <label class="ord-direct-check"><input type="checkbox" name="placed"> <span><b>이미 주문했습니다</b> <small class="muted">요청 대기를 건너뛰고 바로 주문 중으로 등록</small></span></label>
+        <div id="ord-direct-more" hidden>
+          <div class="grid2">
+            <label>단가(원)<input name="unit_price" type="number" step="any" min="0" inputmode="decimal"></label>
+            <label>주문번호<input name="po_no" maxlength="100"></label>
+            <label>도착 예정일<input name="expected_date" type="date"></label>
+          </div>
+          <div id="ord-dup" class="ord-dup small" hidden></div>
+        </div>
+      </div>` : ''}`,
     onOpen: (dlg) => {
       const f = dlg.querySelector('form');
       const info = dlg.querySelector('#ord-info');
@@ -80,15 +101,44 @@ export async function openOrderRequest(preset = {}) {
         $$('[data-kind]', dlg).forEach((el) => { el.hidden = el.dataset.kind !== k; });
       };
       const pk = attachProductPicker(f.product, { getProducts: () => products,
-        onSelect: (p) => { product = p; showInfo(); },
+        onSelect: (p) => { product = p; showInfo(); dlg.dispatchEvent(new Event('ord-product')); },
         onCreate: (text) => { f.kind.value = 'new'; dlg.querySelector('input[name=kind][value=new]').checked = true; setKind(); f.item_name.value = text; f.company.focus(); } });
       if (product) pk.set(product);
       $$('input[name=kind]', dlg).forEach((r) => r.addEventListener('change', setKind));
       f.nocat.addEventListener('change', () => { f.cat_no.disabled = f.nocat.checked; if (f.nocat.checked) f.cat_no.value = ''; });
       setKind(); showInfo();
+      // 이미 주문한 건: 발주 때 적던 칸을 같은 창에서 받고, 같은 제품의 진행 중 주문이 있으면 알림 (막지는 않음)
+      if (f.placed) {
+        const more = dlg.querySelector('#ord-direct-more'), dup = dlg.querySelector('#ord-dup');
+        const btn = dlg.querySelector('button[type=submit]');
+        let orders = null;
+        const showDup = async () => {
+          if (!f.placed.checked) return;
+          if (!orders) { try { orders = await api().rpc('list_orders'); } catch { orders = []; } }
+          const key = f.kind.value === 'existing' ? { product_id: product?.id } : { company: f.company.value, cat_no: f.cat_no.value };
+          const list = key.product_id || key.cat_no ? openOrdersFor(orders, key) : [];
+          dup.hidden = !list.length;
+          dup.innerHTML = list.length ? `<b>같은 제품의 진행 중 주문이 ${list.length}건 있습니다.</b> 겹치는 주문이 아닌지 확인하세요.`
+            + list.slice(0, 5).map((o) => `<div>#${o.id} ${o.status === '요청' ? '요청 대기' : '주문 중'} · ${fmtQty(o.qty)} ${esc(o.unit)} · ${esc(o.requester || '')} · ${fmtDate(o.requested_at)}</div>`).join('') : '';
+        };
+        const sync = () => {
+          const on = f.placed.checked;
+          more.hidden = !on;
+          btn.textContent = on ? '주문 등록' : '요청하기';
+          dlg.querySelector('#ord-vendor-lab').textContent = on ? '구매처' : '희망 구매처';
+          if (on) showDup(); else dup.hidden = true;
+        };
+        f.placed.addEventListener('change', sync);
+        f.product.addEventListener('change', showDup);
+        dlg.addEventListener('ord-product', showDup);
+        [f.company, f.cat_no].forEach((el) => el.addEventListener('change', showDup));
+        $$('input[name=kind]', dlg).forEach((r) => r.addEventListener('change', showDup));
+      }
     },
     onSubmit: async (f, d) => {
       const p = { qty: Number(d.qty), urgency: d.urgency, reason: d.reason, vendor: d.vendor, note: d.note };
+      placed = !!d.placed;
+      if (placed) Object.assign(p, { placed: true, unit_price: d.unit_price, po_no: d.po_no, expected_date: d.expected_date });
       if (d.kind === 'existing') {
         if (!product) throw new Error('목록에서 제품을 선택하세요. 목록에 없으면 "새 품목"을 고르세요.');
         p.product_id = product.id;
@@ -101,7 +151,11 @@ export async function openOrderRequest(preset = {}) {
       return api().rpc('create_order', { p });
     },
   });
-  if (id !== undefined) { toast('주문 요청을 등록했습니다.'); return true; }
+  if (id !== undefined) {
+    toast(placed ? '주문을 등록했습니다. (주문 중)' : '주문 요청을 등록했습니다.');
+    if (placed) refreshAlertBadge();
+    return placed ? 'placed' : true;
+  }
   return false;
 }
 
@@ -305,7 +359,7 @@ export async function render(root) {
         <button class="btn" id="o-xlsx">${icon('download', 16)} 엑셀</button>
         <button class="btn primary" id="o-new">${icon('plus', 16)} 주문 요청</button>
       </div>
-      <p class="hint">흐름: <b>주문 요청</b>(누구나) → 요청 대기에서 여러 건 체크 후 <b>선택 발주</b>(누구나, 수량 확인) → <b>주문 중</b> → <b>입고</b>(나눠서 입고 가능) → 입고완료</p>
+      <p class="hint">흐름: <b>주문 요청</b>(누구나) → 요청 대기에서 여러 건 체크 후 <b>선택 발주</b>(누구나, 수량 확인) → <b>주문 중</b> → <b>입고</b>(나눠서 입고 가능) → 입고완료${store.schemaVersion >= DIRECT_SCHEMA ? '<br>본인이 이미 주문한 건은 주문 요청 창에서 <b>이미 주문했습니다</b>를 체크하면 바로 주문 중으로 등록됩니다.' : ''}</p>
       <div id="o-bulk" class="bulk-bar" hidden></div>
       <div id="o-list"></div>
     </section>`;
@@ -352,7 +406,11 @@ export async function render(root) {
 
   root.querySelector('.tabs.inline').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) { state.tab = b.dataset.tab; draw(); } });
   $('#o-q').addEventListener('input', debounce((e) => { state.q = e.target.value; draw(); }));
-  $('#o-new').addEventListener('click', async () => { if (await openOrderRequest()) load(); });
+  $('#o-new').addEventListener('click', async () => {
+    const r = await openOrderRequest();
+    if (r === 'placed') state.tab = 'ordering';   // 바로 주문한 건은 주문 중 탭에 있으므로 그 탭을 보여 줌
+    if (r) load();
+  });
   $('#o-xlsx').addEventListener('click', () => exportOrders(filtered(), `주문 목록 (${TABS[state.tab].label})`).catch((err) => toast(err.message, 'error')));
   $('#o-bulk').addEventListener('change', (e) => {
     if (e.target.id !== 'o-all') return;

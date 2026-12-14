@@ -408,6 +408,14 @@ dialog.modal .picker-list { position: static; margin-top: 4px; max-height: 220px
 .link-btn { border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; padding: 0; }
 .check-inline { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; color: var(--muted); }
 .check-inline label { font-weight: 400; font-size: 12px; }
+.ord-direct { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: var(--radius-sm); }
+.ord-direct-check { display: flex; flex-direction: row; font-weight: 400; align-items: flex-start; gap: 8px; margin: 0; cursor: pointer; }
+.ord-direct-check input { margin-top: 2px; flex: none; }
+.ord-direct-check small { display: block; font-weight: 400; }
+#ord-direct-more { margin-top: 10px; }
+#ord-direct-more[hidden] { display: none; }
+.ord-dup { margin-top: 8px; padding: 8px 10px; border-radius: var(--radius-sm); background: #fff4e5; border: 1px solid #f5c58a; color: #7a4a00; line-height: 1.6; }
+.ord-dup[hidden] { display: none; }
 .recent-list li { display: flex; gap: 10px; align-items: center; }
 label[hidden] { display: none; }
 .fefo-head { padding: 4px 6px 8px; }

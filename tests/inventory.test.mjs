@@ -244,6 +244,38 @@ test('주문: 요청 → 여러 건 한 번에 발주(수량 수정) → 부분�
   assert.ok(await t.ledgerOk());
 });
 
+test('주문: 이미 주문한 건은 요청과 발주를 한 번에 (바로 주문중)', async () => {
+  const t = await setupDb();
+  const a = await t.loc('A');
+  const p1 = await t.product({ name: 'Taq', company: 'T', cat_no: 'TQ' });
+  t.as('member');
+  const o1 = Number(await t.rpc('create_order', { p: { product_id: p1, qty: 3, vendor: '코리아바이오', placed: true,
+    unit_price: '50000', po_no: 'PO-9', expected_date: isoDate(5) } }));
+  let d = await t.rpc('get_order', { p_id: o1 });
+  assert.equal(d.status, '주문중');
+  assert.equal(d.requester, '연구원'); assert.equal(d.orderer, '연구원');
+  assert.equal(d.vendor, '코리아바이오'); assert.equal(Number(d.unit_price), 50000);
+  assert.equal(Number(d.qty), 3); assert.equal(Number(d.requested_qty), 3);
+  assert.deepEqual(d.events.map((e) => e.action), ['요청', '발주']);
+  assert.match(d.events.at(-1).note, /요청 없이 바로 주문/);
+  assert.match(d.events.at(-1).note, /PO-9/);
+  // 빈 값(단가·주문번호·예정일 없음)으로도 등록됨. 목록에 없는 새 품목도 같음
+  const o2 = Number(await t.rpc('create_order', { p: { item_name: 'New Kit', company: 'NEB', cat_no: 'E9', unit: 'kit', qty: 1,
+    placed: true, unit_price: '', po_no: '', expected_date: '' } }));
+  assert.equal((await t.rpc('get_order', { p_id: o2 })).status, '주문중');
+  // placed 가 없거나 false 면 지금처럼 요청 대기
+  const o3 = Number(await t.rpc('create_order', { p: { product_id: p1, qty: 1, placed: false } }));
+  assert.equal((await t.rpc('get_order', { p_id: o3 })).status, '요청');
+  // 수량이 잘못되면 요청도 남지 않음
+  await rejects(t.rpc('create_order', { p: { product_id: p1, qty: 0, placed: true } }), /./);
+  assert.equal((await t.rpc('list_orders')).length, 3);
+  // 이후 흐름은 그대로: 입고하면 입고완료
+  await t.rpc('receive_order', { p_order: o1, p: { qty: 3, location_id: a } });
+  d = await t.rpc('get_order', { p_id: o1 });
+  assert.equal(d.status, '입고완료');
+  assert.ok(await t.ledgerOk());
+});
+
 test('주문: 취소 규칙, 요청자 수정, 새 품목 자동 등록', async () => {
   const t = await setupDb();
   const a = await t.loc('A');
