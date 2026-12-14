@@ -3,6 +3,7 @@ import { store, categoryNames, esc, fmtQty, fmtDate, fmtDateTime, refreshAlertBa
 import { icon } from '../icons.js';
 import { openFefoIssue, scanAndIssue } from '../actions.js';
 import { equipmentReady, equipmentCounts, scanEquipment } from '../equipment.js';
+import { refreshBoardBadge } from '../board.js';
 
 export const TYPE_COLOR = { 입고: 'green', 출고: 'blue', 이동: 'gray', 소분: 'purple', 상태변경: 'gray', 실사조정: 'orange', 폐기: 'red', 반납: 'green' };
 
@@ -14,6 +15,7 @@ export async function render(root) {
   // 중복 의심 제품 묶음 수 (관리자만. 이전 DB 등으로 못 불러오면 표시하지 않음)
   const dupGroups = store.me.role === 'admin' ? await store.api.rpc('merge_candidates').then((c) => new Set(c.filter((g) => !g.dismissed).map((g) => g.ids.join(','))).size, () => 0) : 0;
   const eqc = equipmentReady() ? await store.api.rpc('list_equipment').then(equipmentCounts, () => null) : null;   // 장비: 자리를 비운 것만 알림
+  const board = await refreshBoardBadge();   // 안 읽은 공지 (게시판). 이전 DB 면 null
   if (!root.isConnected) return;   // 불러오는 사이 다른 화면으로 이동함
   const alertsFailed = alertsRaw === null;   // 경고를 불러오지 못함 ("경고 없음"으로 보이면 안 됨)
   const alerts = alertsRaw || [];
@@ -39,6 +41,9 @@ export async function render(root) {
     </a>`;
 
   root.innerHTML = `
+    ${(board?.notices || []).map((n) => `<div class="notice-strip" data-notice="${n.id}">${icon('bell', 16)}
+      <div class="grow"><b>${esc(n.title)}</b> <span class="muted small">공지 · ${esc(n.author || '')} · ${fmtDate(n.created_at)}</span>${n.body ? `<div class="small notice-body">${esc(n.body)}</div>` : ''}</div>
+      <button class="btn xs" data-notice-read>확인</button></div>`).join('')}
     <div class="stats">
       ${stat('#/products', 'flask', 'brand', '등록 제품', active.length, byCat.filter(([, n]) => n).map(([c, n]) => `${esc(c)} ${n}`).join(' · ') || '제품 없음')}
       ${stat('#/stock', 'boxes', 'brand', '재고 항목', stock.length, 'Lot · 위치별')}
@@ -82,6 +87,11 @@ export async function render(root) {
       </section>
     </div>`;
   root.querySelector('#q-fefo').addEventListener('click', async () => { if (await openFefoIssue()) render(root); });
+  root.querySelectorAll('[data-notice-read]').forEach((b) => b.addEventListener('click', async () => {
+    const box = b.closest('[data-notice]');
+    try { await store.api.rpc('mark_notices_read', { p_ids: [Number(box.dataset.notice)] }); box.remove(); refreshBoardBadge(); }
+    catch (err) { toast(err.message, 'error'); }
+  }));
   root.querySelector('#q-scan').addEventListener('click', async () => { if (await scanAndIssue()) render(root); });
   root.querySelector('#q-eq')?.addEventListener('click', async () => {
     try { if (await scanEquipment()) render(root); } catch (err) { toast(err.message, 'error'); }

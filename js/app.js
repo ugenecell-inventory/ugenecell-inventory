@@ -7,6 +7,7 @@ import { toLoginEmail, displayId, idRuleError, authPw, passwordRuleError } from 
 import { APP_VERSION, SCHEMA_VERSION } from './version.js';
 import { versionState } from './version-check.js';
 import { refreshEquipmentBadge } from './equipment.js';
+import { refreshBoardBadge } from './board.js';
 
 const ROUTES = {
   dashboard: { title: '대시보드', sub: '재고 현황과 경고를 한눈에', icon: 'dashboard', load: () => import('./pages/dashboard.js') },
@@ -18,6 +19,7 @@ const ROUTES = {
   orders: { title: '주문', sub: '주문 요청 · 발주 · 입고', icon: 'cart', load: () => import('./pages/orders.js') },
   equipment: { title: '장비', sub: '장비 현황 · 이동 · 반출 · 수리', icon: 'equip', load: () => import('./pages/equipment.js') },
   alerts: { title: '경고함', sub: '유효기간 · 재고 부족 확인', icon: 'bell', load: () => import('./pages/alerts.js') },
+  board: { title: '게시판', sub: '요청 · 공지 · 변경 내역', icon: 'board', load: () => import('./pages/board.js') },
   excel: { title: '엑셀', sub: '일괄 등록 · 내보내기', icon: 'sheet', load: () => import('./pages/excel.js') },
   admin: { title: '관리', sub: '사용자 · 보관위치 · 설정', icon: 'settings', load: () => import('./pages/admin.js'), admin: true },
 };
@@ -214,7 +216,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && st
 // ---------- 메인 화면 ----------
 function renderShell() {
   const nav = Object.entries(ROUTES).filter(([, r]) => !r.admin || store.me.role === 'admin')
-    .map(([k, r]) => `<a href="#/${k}" data-route="${k}">${icon(r.icon, 18)}<span>${r.title}</span>${k === 'alerts' ? '<span id="alert-badge" class="nav-badge" hidden>0</span>' : ''}${k === 'orders' ? '<span id="order-badge" class="nav-badge blue" hidden>0</span>' : ''}${k === 'equipment' ? '<span id="eq-badge" class="nav-badge" title="반입 예정일이 지난 장비" hidden>0</span>' : ''}</a>`).join('');
+    .map(([k, r]) => `<a href="#/${k}" data-route="${k}">${icon(r.icon, 18)}<span>${r.title}</span>${k === 'alerts' ? '<span id="alert-badge" class="nav-badge" hidden>0</span>' : ''}${k === 'orders' ? '<span id="order-badge" class="nav-badge blue" hidden>0</span>' : ''}${k === 'equipment' ? '<span id="eq-badge" class="nav-badge" title="반입 예정일이 지난 장비" hidden>0</span>' : ''}${k === 'board' ? '<span id="board-badge" class="nav-badge blue" hidden>0</span>' : ''}</a>`).join('');
   const initial = esc((store.me.name || '?').slice(0, 1));
   app.innerHTML = `
     ${demoBanner()}
@@ -264,7 +266,7 @@ function renderShell() {
         <div class="me-pw"><span class="muted small">아이디 ${esc(displayId(store.me.email))}</span><button type="button" class="btn sm" id="me-pw">${icon('lock', 14)} 비밀번호 변경</button></div>`,
       onOpen: (dlg) => { $('#me-pw', dlg).onclick = () => { dlg.close(); openChangePassword(); }; },
       onSubmit: (f, d) => store.api.rpc('update_my_name', { p_name: d.name }) });
-    if (ok !== undefined) { await refreshBootstrap(); renderShell(); refreshAlertBadge(); refreshEquipmentBadge(); route(); }
+    if (ok !== undefined) { await refreshBootstrap(); renderShell(); refreshAlertBadge(); refreshEquipmentBadge(); refreshBoardBadge(); route(); }
   };
 }
 
@@ -310,6 +312,7 @@ async function start() {
   checkSiteVersion(true);
   refreshAlertBadge();
   refreshEquipmentBadge();
+  refreshBoardBadge();
   refreshPurposes();
   route();
 }

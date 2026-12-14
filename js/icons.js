@@ -30,6 +30,7 @@ const P = {
   barcode: '<path d="M3 5v14M7 5v14M10 5v14M14 5v14M17 5v14M21 5v14"/>',
   cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 2-1.6L22 7H6"/>',
   clipboard: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>',
+  board: '<path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z"/><path d="M8 9.5h8M8 13h5"/>',
   equip: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="m7 12 3-3 2 2 3-4"/>',
   // QR 찍기: 카메라 조준 테두리(네 귀퉁이) 안에 QR 무늬. 작은 크기에서도 뭉개지지 않게 무늬는 채운 네모로 그림
   qrScan: '<path d="M3 7.5V5a2 2 0 0 1 2-2h2.5M16.5 3H19a2 2 0 0 1 2 2v2.5M21 16.5V19a2 2 0 0 1-2 2h-2.5M7.5 21H5a2 2 0 0 1-2-2v-2.5"/><g fill="currentColor" stroke="none"><rect x="7.2" y="7.2" width="3.9" height="3.9" rx=".7"/><rect x="12.9" y="7.2" width="3.9" height="3.9" rx=".7"/><rect x="7.2" y="12.9" width="3.9" height="3.9" rx=".7"/><rect x="12.9" y="12.9" width="1.8" height="1.8" rx=".3"/><rect x="15" y="15" width="1.8" height="1.8" rx=".3"/></g>',

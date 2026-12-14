@@ -569,7 +569,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 14 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 15 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -2833,6 +2833,266 @@ begin
           from public.equipment_counts c where c.id = p_id);
 end $$;
 
+-- ---------- 게시판: 요청함 + 공지 · 변경 내역 (DB 버전 15) -------------
+-- 요청: 누구나 쓰고 서로 볼 수 있음. 상태(접수 → 진행 중 → 완료 / 보류)는 관리자만 바꿈. 요청자는 접수 상태에서 수정, 끝나기 전 취소.
+-- 요청과 댓글은 지우지 않음 (댓글 · 상태 변경 기록은 수정 · 삭제 불가).
+-- 공지 · 변경 내역: 관리자만 씀. 변경 내역은 "언제부터 무엇이 가능해졌는지". 요청을 완료 처리하면서 함께 올릴 수 있음.
+create table if not exists public.board_requests (
+  id          bigint generated always as identity primary key,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  user_id     uuid references public.profiles(id),
+  kind        text not null check (kind in ('기능 요청','오류 신고','자료 수정')),
+  title       text not null,
+  body        text not null default '',
+  status      text not null default '접수' check (status in ('접수','진행 중','완료','보류','취소')),
+  status_note text not null default '',          -- 처리 내용 / 보류 · 취소 사유
+  handled_by  uuid references public.profiles(id),
+  handled_at  timestamptz
+);
+create table if not exists public.board_comments (
+  id          bigint generated always as identity primary key,
+  request_id  bigint not null references public.board_requests(id),
+  created_at  timestamptz not null default now(),
+  user_id     uuid references public.profiles(id),
+  kind        text not null default '댓글' check (kind in ('댓글','상태','수정')),
+  body        text not null
+);
+create index if not exists board_comments_request_idx on public.board_comments (request_id);
+create table if not exists public.board_votes (
+  request_id  bigint not null references public.board_requests(id),
+  user_id     uuid not null references public.profiles(id),
+  created_at  timestamptz not null default now(),
+  primary key (request_id, user_id)
+);
+create table if not exists public.board_notices (
+  id             bigint generated always as identity primary key,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  user_id        uuid references public.profiles(id),
+  kind           text not null check (kind in ('공지','변경 내역')),
+  title          text not null,
+  body           text not null default '',
+  effective_date date not null,                  -- 변경 내역: 언제부터 / 공지: 올린 날
+  request_id     bigint references public.board_requests(id),
+  active         boolean not null default true   -- false = 내림 (관리자에게만 보임)
+);
+create table if not exists public.board_notice_reads (
+  notice_id  bigint not null references public.board_notices(id),
+  user_id    uuid not null references public.profiles(id),
+  read_at    timestamptz not null default now(),
+  primary key (notice_id, user_id)
+);
+alter table public.board_requests     enable row level security;
+alter table public.board_comments     enable row level security;
+alter table public.board_votes        enable row level security;
+alter table public.board_notices      enable row level security;
+alter table public.board_notice_reads enable row level security;
+
+create or replace function public._board_comment_immutable() returns trigger language plpgsql as $$
+begin
+  raise exception '게시판의 댓글과 처리 기록은 수정하거나 삭제할 수 없습니다.';
+end $$;
+drop trigger if exists board_comments_immutable on public.board_comments;
+create trigger board_comments_immutable before update or delete on public.board_comments
+  for each row execute function public._board_comment_immutable();
+
+-- 지금까지의 주요 변경 내역 (표가 비어 있을 때 한 번만 넣음)
+do $$ begin
+  if not exists (select 1 from public.board_notices) then
+    insert into public.board_notices(kind, title, body, effective_date) values
+      ('변경 내역', '재고관리 시스템 운영 시작', '입고 · 출고 · 이동 · 소분 · 실사 · 주문 · 엑셀 일괄등록 · 기록(Lot 추적)을 쓸 수 있습니다.', date '2026-12-07'),
+      ('변경 내역', '중복 제품 합치기와 되돌리기', '관리 > 제품 정리에서 같은 제품이 둘로 등록된 것을 하나로 합칠 수 있습니다.', date '2026-12-07'),
+      ('변경 내역', '보관위치 종류 아이콘과 위치 검색', '재고 현황의 위치 목록을 접고 펼치고, 이름으로 찾을 수 있습니다.', date '2026-12-07'),
+      ('변경 내역', '장비 메뉴 추가', '장비 현황, QR 라벨 스캔, 이동 · 반출 · 반입 · 수리 기록, 장비 엑셀을 쓸 수 있습니다.', date '2026-12-09'),
+      ('변경 내역', '장비 실사', '실사 > 장비 실사에서 위치별로 장비가 있는지 확인합니다. 못 찾은 장비에는 "소재 확인 필요"가 붙습니다.', date '2026-12-09'),
+      ('변경 내역', '대시보드에서 장비 QR 스캔', '대시보드의 "장비 QR 스캔" 버튼으로 장비를 바로 엽니다.', date '2026-12-09'),
+      ('변경 내역', '장비 코드 자동 추천', '새 장비를 등록할 때 다음 번호가 미리 채워지고, 이미 쓰는 코드는 입력하는 동안 알려 줍니다.', date '2026-12-09'),
+      ('변경 내역', '장비 일괄 수정', '장비 화면의 "일괄 수정"으로 담당자 · 위치 · 상태를 여러 대 한꺼번에 바꿉니다. 같은 모델에 같은 시리얼은 등록되지 않습니다.', date '2026-12-09'),
+      ('변경 내역', '주문: 이미 주문한 건 바로 등록', '주문 요청 창에서 "이미 주문했습니다"를 체크하면 요청 대기를 거치지 않고 주문 중으로 들어갑니다.', date '2026-12-14'),
+      ('변경 내역', '반납(미사용분)', '출고했지만 쓰지 않은 미개봉 제품을 원래 Lot · 위치로 되돌립니다. 기록 > 입출고 기록의 출고 줄 또는 재고 줄의 작업 메뉴에서 합니다.', date '2026-12-14'),
+      ('변경 내역', '게시판 추가', '요청(기능 요청 · 오류 신고 · 자료 수정)을 남기고 처리 상태를 볼 수 있습니다. 공지와 변경 내역도 여기에 올라옵니다.', public._today());
+  end if;
+end $$;
+
+create or replace function public._board_request_json(r public.board_requests, p_me uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'id', r.id, 'created_at', r.created_at, 'updated_at', r.updated_at, 'user_id', r.user_id,
+    'requester', (select name from public.profiles where id = r.user_id),
+    'kind', r.kind, 'title', r.title, 'body', r.body, 'status', r.status, 'status_note', r.status_note,
+    'handler', (select name from public.profiles where id = r.handled_by), 'handled_at', r.handled_at,
+    'votes', (select count(*) from public.board_votes v where v.request_id = r.id),
+    'voted', exists (select 1 from public.board_votes v where v.request_id = r.id and v.user_id = p_me),
+    'comments', (select count(*) from public.board_comments c where c.request_id = r.id and c.kind = '댓글'));
+$$;
+
+create or replace function public.list_board() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare me public.profiles := public._me();
+begin
+  return jsonb_build_object(
+    'requests', coalesce((select jsonb_agg(public._board_request_json(r, me.id) order by r.id desc) from public.board_requests r), '[]'),
+    'notices', coalesce((select jsonb_agg(jsonb_build_object(
+        'id', n.id, 'created_at', n.created_at, 'kind', n.kind, 'title', n.title, 'body', n.body,
+        'effective_date', n.effective_date, 'request_id', n.request_id, 'active', n.active,
+        'author', (select name from public.profiles where id = n.user_id),
+        'read', exists (select 1 from public.board_notice_reads x where x.notice_id = n.id and x.user_id = me.id))
+        order by n.effective_date desc, n.id desc)
+      from public.board_notices n where n.active or me.role = 'admin'), '[]'));
+end $$;
+
+-- 메뉴 숫자와 대시보드 공지 띠: 안 읽은 공지 · 변경 내역 수, 안 읽은 공지 목록, (관리자) 접수 상태 요청 수
+create or replace function public.board_counts() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare me public.profiles := public._me();
+begin
+  return jsonb_build_object(
+    'unread', (select count(*) from public.board_notices n where n.active
+                 and not exists (select 1 from public.board_notice_reads x where x.notice_id = n.id and x.user_id = me.id)),
+    'open', case when me.role = 'admin' then (select count(*) from public.board_requests where status = '접수') else 0 end,
+    'notices', coalesce((select jsonb_agg(jsonb_build_object('id', n.id, 'title', n.title, 'body', n.body, 'created_at', n.created_at,
+                 'author', (select name from public.profiles where id = n.user_id)) order by n.id desc)
+               from public.board_notices n where n.active and n.kind = '공지'
+                 and not exists (select 1 from public.board_notice_reads x where x.notice_id = n.id and x.user_id = me.id)), '[]'));
+end $$;
+
+create or replace function public.get_board_request(p_id bigint) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare me public.profiles := public._me(); r public.board_requests;
+begin
+  select * into r from public.board_requests where id = p_id;
+  if r.id is null then raise exception '요청을 찾을 수 없습니다.'; end if;
+  return public._board_request_json(r, me.id) || jsonb_build_object(
+    'log', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'created_at', c.created_at, 'kind', c.kind, 'body', c.body,
+               'user_name', (select name from public.profiles where id = c.user_id)) order by c.id)
+             from public.board_comments c where c.request_id = r.id), '[]'),
+    'notice_id', (select max(id) from public.board_notices where request_id = r.id));
+end $$;
+
+-- 요청 쓰기 / 본인 요청 수정(접수 상태에서만). p: { id, kind, title, body }
+create or replace function public.save_board_request(p jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare me public.profiles := public._me(); v_id bigint := nullif(p->>'id','')::bigint; r public.board_requests;
+  v_title text := trim(coalesce(p->>'title','')); v_body text := trim(coalesce(p->>'body',''));
+  v_kind text := coalesce(nullif(trim(p->>'kind'),''), '기능 요청'); v_diff text;
+begin
+  if v_title = '' then raise exception '제목을 입력하세요.'; end if;
+  if length(v_title) > 100 then raise exception '제목은 100자까지 쓸 수 있습니다. (지금 %자)', length(v_title); end if;
+  if length(v_body) > 2000 then raise exception '내용은 2000자까지 쓸 수 있습니다. (지금 %자)', length(v_body); end if;
+  if v_kind not in ('기능 요청','오류 신고','자료 수정') then raise exception '종류는 기능 요청 · 오류 신고 · 자료 수정 중 하나여야 합니다.'; end if;
+  if v_id is null then
+    insert into public.board_requests(user_id, kind, title, body) values (me.id, v_kind, v_title, v_body) returning id into v_id;
+    return v_id;
+  end if;
+  select * into r from public.board_requests where id = v_id for update;
+  if r.id is null then raise exception '요청을 찾을 수 없습니다.'; end if;
+  if r.user_id is distinct from me.id then raise exception '본인이 쓴 요청만 수정할 수 있습니다. 덧붙일 내용은 댓글로 남겨 주세요.'; end if;
+  if r.status <> '접수' then raise exception '접수 상태에서만 수정할 수 있습니다. (현재: %) 덧붙일 내용은 댓글로 남겨 주세요.', r.status; end if;
+  v_diff := concat_ws(' / ',
+    case when r.kind <> v_kind then '종류: ' || r.kind || ' → ' || v_kind end,
+    case when r.title <> v_title then '제목: ' || r.title || ' → ' || v_title end,
+    case when r.body <> v_body then '내용 수정 (이전 내용: ' || case when r.body = '' then '없음' else r.body end || ')' end);
+  if coalesce(v_diff, '') = '' then return v_id; end if;
+  update public.board_requests set kind = v_kind, title = v_title, body = v_body, updated_at = now() where id = v_id;
+  insert into public.board_comments(request_id, user_id, kind, body) values (v_id, me.id, '수정', v_diff);
+  return v_id;
+end $$;
+
+-- p_action: vote(나도 필요함 켜기/끄기) | comment { body } | cancel { note } (요청자) | status { status, note, publish, publish_title } (관리자)
+create or replace function public.board_request_action(p_id bigint, p_action text, p jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare me public.profiles := public._me(); r public.board_requests;
+  v_note text := trim(coalesce(p->>'note','')); v_body text := trim(coalesce(p->>'body','')); v_status text := trim(coalesce(p->>'status',''));
+  v_notice bigint;
+begin
+  select * into r from public.board_requests where id = p_id for update;
+  if r.id is null then raise exception '요청을 찾을 수 없습니다.'; end if;
+  if length(v_note) > 1000 then raise exception '처리 내용(사유)은 1000자까지 쓸 수 있습니다.'; end if;
+  if p_action = 'vote' then
+    if r.user_id is not distinct from me.id then raise exception '본인이 쓴 요청에는 누를 수 없습니다.'; end if;
+    if r.status not in ('접수','진행 중') then raise exception '이미 끝난 요청입니다. (현재: %)', r.status; end if;
+    if exists (select 1 from public.board_votes where request_id = p_id and user_id = me.id) then
+      delete from public.board_votes where request_id = p_id and user_id = me.id;
+    else
+      insert into public.board_votes(request_id, user_id) values (p_id, me.id);
+    end if;
+  elsif p_action = 'comment' then
+    if v_body = '' then raise exception '댓글 내용을 입력하세요.'; end if;
+    if length(v_body) > 1000 then raise exception '댓글은 1000자까지 쓸 수 있습니다. (지금 %자)', length(v_body); end if;
+    insert into public.board_comments(request_id, user_id, body) values (p_id, me.id, v_body);
+    update public.board_requests set updated_at = now() where id = p_id;
+  elsif p_action = 'cancel' then
+    if r.user_id is distinct from me.id then raise exception '본인이 쓴 요청만 취소할 수 있습니다. 관리자는 보류로 처리하세요.'; end if;
+    if r.status not in ('접수','진행 중') then raise exception '이미 끝난 요청입니다. (현재: %)', r.status; end if;
+    update public.board_requests set status = '취소', status_note = v_note, updated_at = now() where id = p_id;
+    insert into public.board_comments(request_id, user_id, kind, body)
+    values (p_id, me.id, '상태', r.status || ' → 취소' || case when v_note <> '' then ' / ' || v_note else '' end);
+  elsif p_action = 'status' then
+    if me.role <> 'admin' then raise exception '요청의 상태는 관리자만 바꿀 수 있습니다.'; end if;
+    if v_status not in ('접수','진행 중','완료','보류') then raise exception '상태는 접수 · 진행 중 · 완료 · 보류 중 하나여야 합니다.'; end if;
+    if r.status = '취소' then raise exception '요청자가 취소한 요청입니다. 다시 필요하면 새 요청으로 올려 주세요.'; end if;
+    if r.status = v_status then raise exception '이미 % 상태입니다.', v_status; end if;
+    if v_status in ('완료','보류') and v_note = '' then raise exception '완료 · 보류는 처리 내용(사유)을 적어 주세요.'; end if;
+    update public.board_requests set status = v_status, status_note = v_note, handled_by = me.id, handled_at = now(), updated_at = now() where id = p_id;
+    insert into public.board_comments(request_id, user_id, kind, body)
+    values (p_id, me.id, '상태', r.status || ' → ' || v_status || case when v_note <> '' then ' / ' || v_note else '' end);
+    if v_status = '완료' and coalesce(nullif(p->>'publish','')::boolean, false) then
+      insert into public.board_notices(user_id, kind, title, body, effective_date, request_id)
+      values (me.id, '변경 내역', left(coalesce(nullif(trim(p->>'publish_title'),''), r.title), 100), v_note, public._today(), p_id)
+      returning id into v_notice;
+      insert into public.board_notice_reads(notice_id, user_id) values (v_notice, me.id);
+    end if;
+  else
+    raise exception '잘못된 작업입니다.';
+  end if;
+  return jsonb_build_object('id', p_id, 'notice_id', v_notice);
+end $$;
+
+-- 공지 · 변경 내역 쓰기 / 수정 / 내리기 (관리자). p: { id, kind, title, body, effective_date, active }
+create or replace function public.save_notice(p jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare me public.profiles := public._me(); v_id bigint := nullif(p->>'id','')::bigint; n public.board_notices;
+  v_title text; v_body text; v_kind text := trim(coalesce(p->>'kind',''));
+begin
+  perform public._require_admin();
+  if v_id is not null then
+    select * into n from public.board_notices where id = v_id for update;
+    if n.id is null then raise exception '글을 찾을 수 없습니다.'; end if;
+  end if;
+  v_title := trim(coalesce(p->>'title', n.title, ''));
+  v_body := trim(coalesce(p->>'body', n.body, ''));
+  if v_title = '' then raise exception '제목을 입력하세요.'; end if;
+  if length(v_title) > 100 then raise exception '제목은 100자까지 쓸 수 있습니다. (지금 %자)', length(v_title); end if;
+  if length(v_body) > 2000 then raise exception '내용은 2000자까지 쓸 수 있습니다. (지금 %자)', length(v_body); end if;
+  if v_id is null then
+    if v_kind not in ('공지','변경 내역') then raise exception '종류는 공지 또는 변경 내역이어야 합니다.'; end if;
+    insert into public.board_notices(user_id, kind, title, body, effective_date)
+    values (me.id, v_kind, v_title, v_body, coalesce(nullif(p->>'effective_date','')::date, public._today()))
+    returning id into v_id;
+    insert into public.board_notice_reads(notice_id, user_id) values (v_id, me.id);
+    return v_id;
+  end if;
+  update public.board_notices set title = v_title, body = v_body,
+    effective_date = coalesce(nullif(p->>'effective_date','')::date, n.effective_date),
+    active = coalesce(nullif(p->>'active','')::boolean, n.active), updated_at = now()
+  where id = v_id;
+  return v_id;
+end $$;
+
+-- 읽음 표시. p_ids: [공지 id …]
+create or replace function public.mark_notices_read(p_ids jsonb) returns int
+language plpgsql security definer set search_path = public as $$
+declare me public.profiles := public._me(); n int;
+begin
+  insert into public.board_notice_reads(notice_id, user_id)
+  select b.id, me.id from public.board_notices b
+   where b.id in (select value::bigint from jsonb_array_elements_text(coalesce(p_ids, '[]')))
+  on conflict do nothing;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
 -- ---------- 자동 유지(keep-alive) ---------------------------------
 -- 무료 플랜은 1주일간 DB 활동이 없으면 일시정지됨. GitHub Actions 가 3일마다 호출(.github/workflows/keepalive.yml).
 -- 로그인 없이 호출 가능하지만 데이터는 돌려주지 않음 (정상 여부와 시각만).
@@ -2868,7 +3128,9 @@ declare f regprocedure;
     'merge_candidates','mark_not_same','merge_products','unmerge_products','list_merges',
     -- 장비 (등록·정보 수정·폐기·엑셀은 함수 안에서 관리자 검사)
     'list_equipment','find_equipment','list_equipment_events','equipment_action','save_equipment','import_equipment',
-    'submit_equipment_count','list_equipment_counts','get_equipment_count','next_equipment_code','update_equipment_bulk'];
+    'submit_equipment_count','list_equipment_counts','get_equipment_count','next_equipment_code','update_equipment_bulk',
+    -- 게시판 (상태 변경 · 공지 쓰기는 함수 안에서 관리자 검사)
+    'list_board','board_counts','get_board_request','save_board_request','board_request_action','save_notice','mark_notices_read'];
 begin
   for f in select p.oid::regprocedure from pg_proc p
            where p.pronamespace = 'public'::regnamespace and p.proname = any(api) loop

@@ -1,7 +1,7 @@
 {
- "app": "5ca1d1cd68",
- "schema": 14,
- "schemaHash": "74cfaaf6ea096af4",
+ "app": "04f9eeaf33",
+ "schema": 15,
+ "schemaHash": "70aca2642f3b151c",
  "files": [
   "admin-guide.html",
   "css/style.css",
@@ -11,6 +11,7 @@
   "js/app.js",
   "js/backend.js",
   "js/barcode-register.js",
+  "js/board.js",
   "js/config.js",
   "js/equipment-count.js",
   "js/equipment-excel.js",
@@ -21,6 +22,7 @@
   "js/lookup.js",
   "js/pages/admin.js",
   "js/pages/alerts.js",
+  "js/pages/board.js",
   "js/pages/count.js",
   "js/pages/dashboard.js",
   "js/pages/equipment.js",

@@ -72,7 +72,7 @@ js/icons.js             아이콘 (SVG)
 js/login-id.js          아이디 → 내부 이메일, 짧은 비밀번호 처리
 js/version.js           버전 (도구가 만듦, 직접 고치지 않음)
 js/version-check.js     버전 알림을 띄울지 판단
-js/pages/*.js           메뉴 화면 하나당 파일 하나 (dashboard, stock, receive, products, count, history, orders, equipment, alerts, excel, admin)
+js/pages/*.js           메뉴 화면 하나당 파일 하나 (dashboard, stock, receive, products, count, history, orders, equipment, alerts, board, excel, admin)
 supabase/schema.sql     DB 전체: 표, 권한, 함수 (약 2,600줄, 함수 110여 개)
 supabase/maintenance/reset-inventory.sql   재고 자료 초기화 (1회용, 평소에는 쓰지 않음)
 tests/                  시나리오 테스트 (node --test)
@@ -160,6 +160,8 @@ transactions (입출고 기록, 불변)   orders / order_events (주문과 이�
 stocktakes / stocktake_items (실사)   audit_log (변경 이력)   locations / categories / profiles / settings
 equipment (장비: 한 대 = 한 줄, code = QR 값)  └ equipment_events (이동 · 반출 · 수리 이력, 불변)
 equipment_counts └ equipment_count_items (장비 실사 기록, 불변)
+board_requests └ board_comments (댓글·상태 변경 기록, 불변) · board_votes (나도 필요함)
+board_notices (공지·변경 내역) └ board_notice_reads (사용자별 읽음)
 ```
 
 - `lots.factor`: "제품 기본 단위 1 = 이 단위 몇 개". 제품 총 재고 = Σ(수량 ÷ factor). 소분과 엑셀의 `box > 10 pkg` 가 이 값을 씁니다.
@@ -192,7 +194,7 @@ equipment_counts └ equipment_count_items (장비 실사 기록, 불변)
 | `login-id.test.mjs`, `picker.test.mjs`, `barcode.test.mjs`, `lookup.test.mjs`, `migration.test.mjs` | 아이디 · 비밀번호 변환, 검색, 바코드, 예전 자료 변환 |
 | `concurrency.mjs` | 동시성 테스트. 실제 PostgreSQL 이 필요해 평소에는 돌리지 않음(`npm run test:concurrency`) |
 
-`migration.test.mjs` 는 예전(연습 단계) `schema.sql` 을 git 이력에서 꺼내 쓰는데, 회사 저장소에는 그 이력이 없어 **건너뜀(skip)** 으로 표시됩니다. 그래서 Actions 에서는 94개 중 93개 통과 · 1개 건너뜀이 정상입니다.
+`migration.test.mjs` 는 예전(연습 단계) `schema.sql` 을 git 이력에서 꺼내 쓰는데, 회사 저장소에는 그 이력이 없어 **건너뜀(skip)** 으로 표시됩니다. 그래서 Actions 에서는 98개 중 97개 통과 · 1개 건너뜀이 정상입니다.
 
 새 테스트는 `tests/helpers.mjs` 의 `setupDb()` 로 시작합니다. `t.rpc(이름, 인자)`, `t.as('admin' | 'member' | 'pending')`, `t.product(...)`, `t.loc('상위 > 하위')`, `t.total(제품)`, `t.ledgerOk()` 를 씁니다. **기능을 고치면 테스트를 같이 고치거나 추가합니다.**
 

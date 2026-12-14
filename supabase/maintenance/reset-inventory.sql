@@ -20,7 +20,8 @@ declare
   v_confirm text := '아니오';   -- ← 실행하려면 '초기화' 로 바꾸세요
   v_tables  text[] := array['products','lots','stock','transactions','orders','order_events',
                             'stocktakes','stocktake_items','stocktake_sessions','alert_acks','product_merges','product_not_same'];
-  v_keep    text[] := array['profiles','locations','categories','subcategories','settings','equipment','equipment_events','equipment_counts','equipment_count_items'];
+  v_keep    text[] := array['profiles','locations','categories','subcategories','settings','equipment','equipment_events','equipment_counts','equipment_count_items',
+                            'board_requests','board_comments','board_votes','board_notices','board_notice_reads'];
   t text; n bigint; v_audit bigint; v_summary text := '';
 begin
   if v_confirm <> '초기화' then
