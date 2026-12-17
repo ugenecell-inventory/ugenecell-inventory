@@ -569,7 +569,7 @@ $$;
 
 -- DB 버전. 사이트(js/version.js)가 기대하는 버전과 다르면 화면에 "schema.sql 다시 실행" 알림이 뜬다.
 -- 숫자는 tools/stamp.mjs 가 이 파일 내용이 바뀔 때 올린다 (직접 고치지 않음, 줄 모양도 바꾸지 않음)
-create or replace function public._schema_version() returns int language sql immutable as $$ select 16 $$;
+create or replace function public._schema_version() returns int language sql immutable as $$ select 17 $$;
 
 create or replace function public.bootstrap() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -1155,6 +1155,80 @@ begin
   values (me.id, p_type, v_prod, p_lot, p_location, p_qty, coalesce(p_note,''), trim(coalesce(p_purpose,'')));
 end $$;
 
+-- ---------- 하위 단위로 출고 (DB 버전 17) ----------
+-- 예: 1 box = 5 pkg 로 쓰는 제품에서 box 만 있을 때 1 pkg 를 출고 → box 를 필요한 만큼만 풀고(소분) 그 pkg 에서 출고.
+-- 기록은 손으로 할 때와 같게 소분 1건 + 출고 1건이 남는다.
+-- 이 제품에서 p_unit 단위가 갖는 환산값(factor). p_parent 의 하위로 만든 적이 있으면 그 값을, 아니면 가장 많이 쓴 값을 씀
+create or replace function public._sub_factor(p_product bigint, p_unit text, p_parent bigint default null) returns numeric
+language sql stable security definer set search_path = public as $$
+  select factor from public.lots where product_id = p_product and unit = p_unit
+  group by factor order by count(*) filter (where parent_lot_id = p_parent) desc, count(*) desc, factor limit 1;
+$$;
+
+-- 풀어서 쓸 수 있는 상위 단위 재고 (FEFO 순서). per = 상위 단위 1개당 p_unit 개수. 1개 미만으로 남은 것 · 만료 · 보류 · 폐기대기는 제외
+create or replace function public._fefo_parents(p_product bigint, p_unit text, p_location bigint)
+returns table(lot_id bigint, location_id bigint, qty numeric, lot_no text, expiry_date date, status text, unit text, per numeric)
+language sql stable security definer set search_path = public as $$
+  with tf as (select public._sub_factor(p_product, p_unit, null) as f)
+  select s.lot_id, s.location_id, s.qty, l.lot_no, l.expiry_date, l.status, l.unit, tf.f / l.factor
+  from public.stock s join public.lots l on l.id = s.lot_id cross join tf
+  where l.product_id = p_product and l.unit <> p_unit and tf.f is not null and l.factor < tf.f and s.qty >= 1
+    and l.status not in ('보류','폐기대기')
+    and (l.expiry_date is null or l.expiry_date >= public._today())
+    and (p_location is null or s.location_id in (select public._loc_descendants(p_location)))
+  order by l.expiry_date nulls last, case when l.status in ('개봉(사용중)','소분') then 0 else 1 end, l.factor desc, l.received_date, l.id, s.location_id;
+$$;
+
+-- 재고 한 줄에서 하위 단위로 출고. p_unit 이 그 줄의 단위와 같으면 보통 출고와 같음.
+-- 같은 위치에 이미 풀어 둔 것이 있으면 그것부터 쓰고, 모자라는 만큼만 상위 단위를 풂. p_dry = true 면 계산만 해서 돌려줌(미리보기)
+create or replace function public.consume_unit(p_lot bigint, p_location bigint, p_qty numeric, p_unit text,
+  p_note text default '', p_purpose text default '', p_dry boolean default false) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare me public.profiles := public._me(); src public.lots; v_unit text := trim(coalesce(p_unit,'')); v_tf numeric; k numeric;
+  v_child bigint; v_new bigint; e numeric := 0; b numeric := 0; n numeric := 0;
+begin
+  select * into src from public.lots where id = p_lot;
+  if src.id is null then raise exception '재고단위를 찾을 수 없습니다.'; end if;
+  if v_unit = '' or v_unit = src.unit then
+    if not p_dry then perform public.consume(p_lot, p_location, p_qty, p_note, '출고', p_purpose); end if;
+    return jsonb_build_object('unit', src.unit, 'opened', 0);
+  end if;
+  v_tf := public._sub_factor(src.product_id, v_unit, src.id);
+  if v_tf is null or v_tf <= src.factor then
+    raise exception '이 제품은 1 % 이(가) 몇 % 인지 정해진 적이 없습니다. 먼저 작업 메뉴의 소분으로 한 번 나눠 주세요.', src.unit, v_unit;
+  end if;
+  k := v_tf / src.factor;
+  if not p_dry then perform 1 from public.lots where id = p_lot for update; end if;
+  select id into v_child from public.lots
+   where product_id = src.product_id and lot_no = src.lot_no and expiry_date is not distinct from src.expiry_date
+     and status = '소분' and unit = v_unit and factor = v_tf and parent_lot_id = src.id
+   order by id limit 1;
+  if v_child is not null then
+    select coalesce((select qty from public.stock where lot_id = v_child and location_id = p_location), 0) into e;
+  end if;
+  select coalesce((select qty from public.stock where lot_id = p_lot and location_id = p_location), 0) into b;
+  if coalesce(p_qty, 0) > 0 then n := ceil(greatest(p_qty - e, 0) / k); end if;
+  if p_dry then
+    return jsonb_build_object('unit', v_unit, 'from_unit', src.unit, 'per', k, 'have', e, 'boxes', b, 'max', e + floor(b) * k,
+      'opened', n, 'left', e + n * k - coalesce(p_qty, 0), 'short', n > floor(b));
+  end if;
+  perform public._check_qty(p_qty);
+  if n > floor(b) then
+    raise exception '재고가 부족합니다. 이 위치에서 쓸 수 있는 양은 최대 % % 입니다. (풀어 둔 것 % % + % % × %)',
+      public._fmt_num(e + floor(b) * k), v_unit, public._fmt_num(e), v_unit, public._fmt_num(floor(b)), src.unit, public._fmt_num(k);
+  end if;
+  if n > 0 then
+    v_new := public.aliquot(p_lot, p_location, n, p_location, n * k, v_unit,
+               '출고를 위해 자동으로 풂 (1 ' || src.unit || ' = ' || public._fmt_num(k) || ' ' || v_unit || ')');
+    if v_child is not null and v_new <> v_child then
+      raise exception '단위 환산이 맞지 않아 자동으로 풀 수 없습니다. 작업 메뉴의 소분으로 먼저 나눈 뒤 출고해 주세요.';
+    end if;
+    v_child := v_new;
+  end if;
+  perform public.consume(v_child, p_location, p_qty, p_note, '출고', p_purpose);
+  return jsonb_build_object('unit', v_unit, 'from_unit', src.unit, 'per', k, 'opened', n, 'left', e + n * k - p_qty, 'child_lot', v_child);
+end $$;
+
 -- 반납: 출고 기록 하나를 골라, 쓰지 않은 수량을 원래 Lot · 원래 위치로 되돌림 (입고와 구분되는 '반납' 기록, 원래 출고와 연결)
 --  · 그 출고의 수량까지만 (여러 번 나눠도 합계가 넘지 않음)  · 다른 사람의 출고는 사유 필수  · 실사에서 처리된 출고는 대상 아님
 create or replace function public.return_stock(p_tx bigint, p_qty numeric, p_note text default '') returns jsonb
@@ -1270,7 +1344,7 @@ end $$;
 create or replace function public.fefo_plan(p_product bigint, p_qty numeric default null, p_unit text default null, p_location bigint default null)
 returns jsonb
 language plpgsql stable security definer set search_path = public as $$
-declare v_unit text; remaining numeric := p_qty; out jsonb := '[]'; c record; take numeric;
+declare v_unit text; remaining numeric := p_qty; out jsonb := '[]'; c record; take numeric; v_n numeric; v_openable numeric := 0;
 begin
   perform public._me();
   select coalesce(nullif(p_unit,''), unit) into v_unit from public.products where id = p_product;
@@ -1281,7 +1355,18 @@ begin
              'available', c.qty, 'take', take, 'lot_no', c.lot_no, 'expiry_date', c.expiry_date, 'status', c.status, 'unit', c.unit, 'rank', c.rank);
     if remaining is not null then remaining := remaining - take; end if;
   end loop;
-  return jsonb_build_object('unit', v_unit, 'allocations', out, 'shortage', greatest(coalesce(remaining, 0), 0));
+  -- 모자라면 상위 단위(예: box)를 풀어서 채움. 이미 풀어 둔 것을 먼저 쓰고, 그다음 유효기간이 빠른 상위 단위부터
+  for c in select * from public._fefo_parents(p_product, v_unit, p_location) limit 100 loop
+    v_openable := v_openable + floor(c.qty) * c.per;
+    continue when remaining is null or remaining <= 0;
+    v_n := least(ceil(remaining / c.per), floor(c.qty));
+    take := least(v_n * c.per, remaining);
+    out := out || jsonb_build_object('lot_id', c.lot_id, 'location_id', c.location_id, 'location_path', public.location_path(c.location_id),
+             'available', c.qty, 'take', take, 'lot_no', c.lot_no, 'expiry_date', c.expiry_date, 'status', c.status, 'unit', c.unit,
+             'open', v_n, 'per', c.per, 'left', v_n * c.per - take);
+    remaining := remaining - take;
+  end loop;
+  return jsonb_build_object('unit', v_unit, 'allocations', out, 'shortage', greatest(coalesce(remaining, 0), 0), 'openable', v_openable);
 end $$;
 
 -- FEFO 출고: 유효기간이 빠른 재고부터 자동으로 차감. 부족하면 전체 취소.
@@ -1290,6 +1375,7 @@ create or replace function public.issue_fefo(p_product bigint, p_qty numeric, p_
 returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare me public.profiles := public._me(); v_unit text; remaining numeric := p_qty; c record; avail numeric; take numeric; out jsonb := '[]';
+  v_n numeric; v_child bigint;
 begin
   perform public._check_qty(p_qty);
   select coalesce(nullif(p_unit,''), unit) into v_unit from public.products where id = p_product;
@@ -1308,6 +1394,26 @@ begin
              'location_path', public.location_path(c.location_id), 'take', take, 'unit', v_unit);
     remaining := remaining - take;
   end loop;
+  -- 모자라면 상위 단위(예: box)를 필요한 만큼만 풀어서 채움 (소분 기록 + 출고 기록)
+  if remaining > 0 then
+    for c in select * from public._fefo_parents(p_product, v_unit, p_location) loop
+      exit when remaining <= 0;
+      perform 1 from public.lots where id = c.lot_id for update;
+      select qty into avail from public.stock where lot_id = c.lot_id and location_id = c.location_id for update;
+      v_n := least(ceil(remaining / c.per), floor(coalesce(avail, 0)));
+      continue when v_n <= 0;
+      v_child := public.aliquot(c.lot_id, c.location_id, v_n, c.location_id, v_n * c.per, v_unit,
+                   'FEFO 출고를 위해 자동으로 풂 (1 ' || c.unit || ' = ' || public._fmt_num(c.per) || ' ' || v_unit || ')');
+      take := least(v_n * c.per, remaining);
+      perform public._add_stock(v_child, c.location_id, -take);
+      insert into public.transactions(user_id, type, product_id, lot_id, from_location_id, qty, note, purpose)
+      values (me.id, '출고', p_product, v_child, c.location_id, take, 'FEFO' || case when coalesce(p_note,'') <> '' then ' / ' || p_note else '' end,
+              trim(coalesce(p_purpose,'')));
+      out := out || jsonb_build_object('lot_id', v_child, 'lot_no', c.lot_no, 'expiry_date', c.expiry_date,
+               'location_path', public.location_path(c.location_id), 'take', take, 'unit', v_unit, 'opened', v_n, 'from_unit', c.unit);
+      remaining := remaining - take;
+    end loop;
+  end if;
   if remaining > 0 then
     raise exception '사용 가능한 재고가 부족합니다. (% % 부족 · 만료/보류/폐기대기 재고는 제외됨)', remaining, v_unit;
   end if;
@@ -3165,7 +3271,7 @@ declare f regprocedure;
     -- 공통
     'bootstrap','update_my_name','change_my_password','list_categories','list_people','list_purposes',
     -- 재고·제품
-    'list_products','list_stock','save_product','link_gtin','receive','consume','return_stock','move_stock','aliquot','change_status',
+    'list_products','list_stock','save_product','link_gtin','receive','consume','consume_unit','return_stock','move_stock','aliquot','change_status',
     'adjust_stock','fefo_plan','issue_fefo','update_lot','search_lots','lot_trace','import_rows','product_units',
     -- 기록·경고·실사
     'list_transactions','list_audit','get_alerts','ack_alert','unack_alert','ledger_check',

@@ -39,12 +39,69 @@ async function fefoWarning(r) {
   return notes.length ? `<div class="warn-box">${icon('alert', 16)}<div>${notes.join('<br>')}</div></div>` : '';
 }
 
+// ---------- 하위 단위로 출고 ----------
+export const UNIT_SCHEMA = 17;   // 이 DB 버전부터 출고 창에서 하위 단위를 고를 수 있음
+export const unitReady = () => store.schemaVersion >= UNIT_SCHEMA;
+// 제품의 단위 목록(product_units)에서 이 줄의 단위보다 아래 단계인 것: [{ unit, per }] (per = 이 줄 단위 1개당 개수), 가까운 단계부터
+export function subUnitsOf(units, row) {
+  const base = Number(row.factor) || 1, seen = new Set();
+  return (units || [])
+    .filter((u) => Number(u.factor) > base && String(u.unit).toLowerCase() !== String(row.unit).toLowerCase())
+    .sort((a, b) => Number(a.factor) - Number(b.factor) || Number(b.lots || 0) - Number(a.lots || 0))
+    .filter((u) => !seen.has(String(u.unit).toLowerCase()) && seen.add(String(u.unit).toLowerCase()))
+    .map((u) => ({ unit: u.unit, per: Math.round((Number(u.factor) / base) * 1e6) / 1e6 }));
+}
+async function subUnits(r) {
+  try { return subUnitsOf(await api().rpc('product_units', { p_product: r.product_id }), r); } catch { return []; }
+}
+// 미리보기 문구. p = consume_unit(p_dry) 결과, qty = 입력한 수량
+export function unitPlanText(p, qty) {
+  const have = Number(p.have), max = Number(p.max), n = Number(p.opened), u = esc(p.unit), fu = esc(p.from_unit);
+  const head = `쓸 수 있는 양: 최대 <b>${fmtQty(max)} ${u}</b>${have > 0 ? ` (풀어 둔 것 ${fmtQty(have)} ${u} 포함)` : ''}`;
+  if (!(qty > 0)) return head;
+  if (p.short) return `${head}<br><span class="low"><b>${fmtQty(qty)} ${u}</b>는 이 위치의 재고보다 많습니다.</span>`;
+  if (n === 0) return `${head}<br>이미 풀어 둔 ${u}에서 <b>${fmtQty(qty)} ${u}</b> 출고 · ${fu}는 그대로 · ${u} ${fmtQty(p.left)} 남음`;
+  return `${head}<br><b>${fmtQty(n)} ${fu}</b>를 풀어 ${fmtQty(n * Number(p.per))} ${u}로 만든 뒤 <b>${fmtQty(qty)} ${u}</b> 출고 · 남는 <b>${fmtQty(p.left)} ${u}</b>는 같은 위치에 보관`;
+}
+
 export const ACTIONS = {
-  consume: { label: '출고(사용)', run: async (r) => modal({
-    title: '출고(사용)', submitLabel: '출고',
-    body: rowSummary(r) + await fefoWarning(r) + qtyField(r, '사용 수량') + purposeField + noteField,
-    onSubmit: async (f, d) => { if (!(await confirmNotCounting([r.location_id]))) return false; await api().rpc('consume', { p_lot: r.lot_id, p_location: r.location_id, p_qty: Number(d.qty), p_note: d.note, p_type: '출고', p_purpose: d.purpose }); refreshPurposes(); },
-  }) },
+  // 하위 단위(예: 1 box = 5 pkg)를 쓰는 제품은 출고 창에서 단위를 고를 수 있음: 낱개를 고르면 필요한 만큼만 풀어서(소분) 출고
+  consume: { label: '출고(사용)', run: async (r) => {
+    const subs = unitReady() ? await subUnits(r) : [];
+    return modal({
+      title: '출고(사용)', submitLabel: '출고',
+      body: rowSummary(r) + await fefoWarning(r) + (subs.length ? `
+        <label>출고 단위<select name="unit"><option value="${esc(r.unit)}">${esc(r.unit)} (통째로)</option>${subs.map((u) => `<option value="${esc(u.unit)}">${esc(u.unit)} · 1 ${esc(r.unit)} = ${fmtQty(u.per)} ${esc(u.unit)}</option>`).join('')}</select></label>
+        <p class="hint">이 제품은 <b>1 ${esc(r.unit)} = ${fmtQty(subs[0].per)} ${esc(subs[0].unit)}</b>로 나눠 씁니다. 낱개로 쓸 때는 단위를 <b>${esc(subs[0].unit)}</b>로 바꾸세요. 필요한 만큼만 자동으로 풀어서 출고합니다.</p>
+        <label><span>사용 수량 (<span id="cu-unit">${esc(r.unit)}</span>)</span><input name="qty" type="number" step="any" min="0" max="${r.qty}" required inputmode="decimal"></label>
+        <div id="cu-plan" class="summary small" hidden></div>` : qtyField(r, '사용 수량')) + purposeField + noteField,
+      onOpen: (dlg) => {
+        if (!subs.length) return;
+        const f = dlg.querySelector('form'), box = dlg.querySelector('#cu-plan');
+        let seq = 0;
+        const show = async () => {
+          const unit = f.unit.value, my = ++seq;
+          dlg.querySelector('#cu-unit').textContent = unit;
+          if (unit === r.unit) { f.qty.max = r.qty; box.hidden = true; return; }
+          try {
+            const p = await api().rpc('consume_unit', { p_lot: r.lot_id, p_location: r.location_id, p_qty: Number(f.qty.value) || null, p_unit: unit, p_dry: true });
+            if (my !== seq) return;
+            f.qty.max = p.max;
+            box.hidden = false;
+            box.innerHTML = unitPlanText(p, Number(f.qty.value) || 0);
+          } catch (err) { if (my === seq) { box.hidden = false; box.innerHTML = `<span class="low">${esc(err.message)}</span>`; } }
+        };
+        f.unit.addEventListener('change', show);
+        f.qty.addEventListener('input', debounce(show, 200));
+      },
+      onSubmit: async (f, d) => {
+        if (!(await confirmNotCounting([r.location_id]))) return false;
+        if (d.unit && d.unit !== r.unit) await api().rpc('consume_unit', { p_lot: r.lot_id, p_location: r.location_id, p_qty: Number(d.qty), p_unit: d.unit, p_note: d.note, p_purpose: d.purpose });
+        else await api().rpc('consume', { p_lot: r.lot_id, p_location: r.location_id, p_qty: Number(d.qty), p_note: d.note, p_type: '출고', p_purpose: d.purpose });
+        refreshPurposes();
+      },
+    });
+  } },
   move: { label: '위치 이동', run: (r, toId) => modal({
     title: '위치 이동', submitLabel: '이동',
     body: rowSummary(r) + `
@@ -226,10 +283,20 @@ export async function openFefoIssue(preset = {}) {
     onOpen: (dlg) => {
       const f = dlg.querySelector('form');
       const box = dlg.querySelector('#fefo-plan');
-      const fillUnits = () => {
+      const fillUnits = async () => {
         const units = [...new Set(stock.filter((s) => product && s.product_id === product.id).map((s) => s.unit))];
         if (product && !units.includes(product.unit)) units.unshift(product.unit);
-        f.unit.innerHTML = units.map((u) => `<option ${product && u === product.unit ? 'selected' : ''}>${esc(u)}</option>`).join('');
+        const draw = () => { f.unit.innerHTML = units.map((u) => `<option ${product && u === product.unit ? 'selected' : ''}>${esc(u)}</option>`).join(''); };
+        draw();
+        // 지금 재고에는 없지만 이 제품에서 써 온 하위 단위(예: pkg)도 고를 수 있게 함: 상위 단위를 풀어서 출고
+        if (product && unitReady()) {
+          const pid = product.id, sel = f.unit.value;
+          try {
+            const more = (await api().rpc('product_units', { p_product: pid })).map((u) => u.unit).filter((u) => !units.includes(u));
+            if (product?.id !== pid || !more.length) return;
+            units.push(...new Set(more)); draw(); f.unit.value = sel;
+          } catch { /* 단위 목록을 못 불러오면 재고에 있는 단위만 */ }
+        }
       };
       const refresh = debounce(async () => {
         plan = null;
@@ -240,24 +307,26 @@ export async function openFefoIssue(preset = {}) {
           const loc = f.location.value ? Number(f.location.value) : null;
           // 수량 없으면 후보 전체(사용 순서), 있으면 차감 계획
           plan = await api().rpc('fefo_plan', { p_product: product.id, p_qty: hasQty ? qty : null, p_unit: f.unit.value, p_location: loc });
-          const usable = plan.allocations.reduce((s, a) => s + Number(a.available), 0);
+          const usable = plan.allocations.filter((a) => !a.open).reduce((s, a) => s + Number(a.available), 0);
+          const openable = Number(plan.openable || 0);
           // 제외된 재고 (만료 / 보류·폐기대기) 안내
           const mine = stock.filter((s) => s.product_id === product.id && s.unit === f.unit.value);
           const expired = mine.filter((s) => s.expiry_date && daysUntil(s.expiry_date) < 0).reduce((t, s) => t + Number(s.qty), 0);
           const held = mine.filter((s) => ['보류', '폐기대기'].includes(s.status) && !(s.expiry_date && daysUntil(s.expiry_date) < 0)).reduce((t, s) => t + Number(s.qty), 0);
           box.classList.remove('muted');
           box.innerHTML = `
-            <div class="fefo-head"><b>사용 가능 ${fmtQty(usable)} ${esc(plan.unit)}</b>${hasQty ? '' : ' <span class="muted">· 위에서부터 먼저 사용</span>'}
+            <div class="fefo-head"><b>사용 가능 ${fmtQty(usable + openable)} ${esc(plan.unit)}</b>${openable ? ` <span class="muted small">(풀어 둔 것 ${fmtQty(usable)} + 상위 단위를 풀면 ${fmtQty(openable)})</span>` : ''}${hasQty ? '' : ' <span class="muted">· 위에서부터 먼저 사용</span>'}
               ${expired || held ? `<span class="muted small"> · 제외: ${expired ? `만료 ${fmtQty(expired)}` : ''}${expired && held ? ', ' : ''}${held ? `보류/폐기대기 ${fmtQty(held)}` : ''}</span>` : ''}</div>
             <table class="table compact fefo-table"><thead><tr><th>순서</th><th>위치</th><th class="num">가용</th>${hasQty ? '<th class="num">차감</th>' : ''}<th>Lot · 유효기간</th></tr></thead><tbody>
-            ${plan.allocations.map((a, i) => `<tr><td class="center">${i + 1}</td><td><b>${esc(a.location_path)}</b></td><td class="num">${qtyUnit(a.available, a.unit, { bold: false })}</td>${hasQty ? `<td class="num take"><b>${fmtQty(a.take)}</b></td>` : ''}
-              <td class="small">Lot ${esc(a.lot_no || '-')} · ${expiryBadge(a.expiry_date)} ${a.status !== '미개봉' ? statusBadge(a.status) : ''}</td></tr>`).join('')
+            ${plan.allocations.map((a, i) => `<tr><td class="center">${i + 1}</td><td><b>${esc(a.location_path)}</b></td><td class="num">${qtyUnit(a.available, a.unit, { bold: false })}</td>${hasQty ? `<td class="num take"><b>${fmtQty(a.take)}</b>${a.open ? ` <span class="muted small">${esc(plan.unit)}</span>` : ''}</td>` : ''}
+              <td class="small">Lot ${esc(a.lot_no || '-')} · ${expiryBadge(a.expiry_date)} ${a.status !== '미개봉' ? statusBadge(a.status) : ''}
+                ${a.open ? `<div class="fefo-open"><b>${fmtQty(a.open)} ${esc(a.unit)}</b>를 풀어서 출고 (1 ${esc(a.unit)} = ${fmtQty(a.per)} ${esc(plan.unit)})${Number(a.left) > 0 ? ` · ${fmtQty(a.left)} ${esc(plan.unit)} 남음` : ''}</div>` : ''}</td></tr>`).join('')
               || `<tr><td colspan="${hasQty ? 5 : 4}" class="muted center">사용 가능한 재고가 없습니다.</td></tr>`}</tbody></table>
             ${hasQty && Number(plan.shortage) > 0 ? `<p class="form-error">사용 가능한 재고가 ${fmtQty(plan.shortage)} ${esc(plan.unit)} 부족합니다.</p>` : ''}`;
         } catch (e) { box.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
       }, 250);
       const pk = attachProductPicker(f.product, { getProducts: () => products, emptyText: '재고가 있는 제품 중 일치하는 것이 없습니다.',
-        onSelect: (p) => { product = p; fillUnits(); refresh(); if (p) f.qty.focus(); } });
+        onSelect: async (p) => { product = p; await fillUnits(); refresh(); if (p) f.qty.focus(); } });
       if (product) pk.set(product);
       f.unit.addEventListener('change', refresh);
       f.qty.addEventListener('input', refresh);
@@ -277,7 +346,7 @@ export async function openFefoIssue(preset = {}) {
     },
   });
   if (done && Array.isArray(done)) {
-    toast(`FEFO 출고 완료: ${done.map((a) => `Lot ${a.lot_no || '-'} ${fmtQty(a.take)}${a.unit}`).join(', ')}`);
+    toast(`FEFO 출고 완료: ${done.map((a) => `Lot ${a.lot_no || '-'} ${fmtQty(a.take)}${a.unit}${a.opened ? ` (${fmtQty(a.opened)} ${a.from_unit} 풂)` : ''}`).join(', ')}`);
     return true;
   }
   return false;
