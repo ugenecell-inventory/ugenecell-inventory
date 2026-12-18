@@ -34,9 +34,11 @@ test('홈 화면에 추가: PC 와 이미 아이콘으로 연 화면에서는 �
 
 test('홈 화면용 설정: manifest 와 아이콘 파일이 있고 index.html 이 가리킴', () => {
   const m = JSON.parse(fs.readFileSync(path.join(root, 'manifest.webmanifest'), 'utf8'));
+  const html0 = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   assert.equal(m.display, 'standalone');
   assert.equal(m.start_url, './');   // 저장소 이름이 붙은 주소(/ugenecell-inventory/)에서도 맞도록 상대 경로
-  assert.ok(m.short_name && m.short_name.length <= 12);
+  assert.equal(m.short_name, '유진셀 재고관리');   // 홈 화면 아이콘 아래 이름
+  assert.match(html0, /apple-mobile-web-app-title" content="유진셀 재고관리"/);   // 아이폰도 같은 이름
   for (const size of ['192x192', '512x512']) assert.ok(m.icons.some((i) => i.sizes === size), `${size} 아이콘`);
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   const refs = [...m.icons.map((i) => i.src), html.match(/rel="apple-touch-icon" href="([^"]+)"/)?.[1]];
