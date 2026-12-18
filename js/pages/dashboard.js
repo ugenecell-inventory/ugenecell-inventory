@@ -4,6 +4,7 @@ import { icon } from '../icons.js';
 import { openFefoIssue, scanAndIssue } from '../actions.js';
 import { equipmentReady, equipmentCounts, scanEquipment } from '../equipment.js';
 import { refreshBoardBadge } from '../board.js';
+import { installStrip, bindInstall } from '../install.js';
 
 export const TYPE_COLOR = { 입고: 'green', 출고: 'blue', 이동: 'gray', 소분: 'purple', 상태변경: 'gray', 실사조정: 'orange', 폐기: 'red', 반납: 'green' };
 
@@ -41,6 +42,7 @@ export async function render(root) {
     </a>`;
 
   root.innerHTML = `
+    ${installStrip('dashboard')}
     ${(board?.notices || []).map((n) => `<div class="notice-strip" data-notice="${n.id}">${icon('bell', 16)}
       <div class="grow"><b>${esc(n.title)}</b> <span class="muted small">공지 · ${esc(n.author || '')} · ${fmtDate(n.created_at)}</span>${n.body ? `<div class="small notice-body">${esc(n.body)}</div>` : ''}</div>
       <button class="btn xs" data-notice-read>확인</button></div>`).join('')}
@@ -86,6 +88,7 @@ export async function render(root) {
         ${openAcked ? `<p class="small acked-note">${icon('clock', 14)} 확인했지만 아직 해결되지 않은 경고 <b>${openAcked}건</b> — 만료 재고 폐기, 재입고 등으로 원인이 없어져야 사라집니다. <a href="#/alerts">경고함</a></p>` : ''}
       </section>
     </div>`;
+  bindInstall(root);
   root.querySelector('#q-fefo').addEventListener('click', async () => { if (await openFefoIssue()) render(root); });
   root.querySelectorAll('[data-notice-read]').forEach((b) => b.addEventListener('click', async () => {
     const box = b.closest('[data-notice]');

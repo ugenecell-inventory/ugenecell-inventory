@@ -8,6 +8,7 @@ import { APP_VERSION, SCHEMA_VERSION } from './version.js';
 import { versionState } from './version-check.js';
 import { refreshEquipmentBadge } from './equipment.js';
 import { refreshBoardBadge } from './board.js';
+import { installStrip, bindInstall } from './install.js';
 
 const ROUTES = {
   dashboard: { title: '대시보드', sub: '재고 현황과 경고를 한눈에', icon: 'dashboard', load: () => import('./pages/dashboard.js') },
@@ -85,9 +86,11 @@ function renderLogin(mode = 'login', msg = '') {
         : '처음 사용하나요? <a href="javascript:void 0" data-m="signup">가입 신청</a>'}</p>
       ${mode === 'login' ? '<p class="muted small center">비밀번호를 잊었으면 관리자에게 <b>임시 비밀번호</b>를 요청하세요.</p>' : ''}
       <p class="small center"><a href="guide.html" target="_blank" rel="noopener">사용 방법 보기</a></p>
+      ${installStrip('login')}
       ${isDemo ? '<div class="demo-accounts"><b>체험 계정</b><br>admin / demo1234 (관리자)<br>user / demo1234 (일반)</div>' : ''}
     </div>`);
   bindDemoReset();
+  bindInstall(app);
   $$('[data-m]').forEach((b) => b.addEventListener('click', () => renderLogin(b.dataset.m)));
   $('#auth-form').addEventListener('submit', async (e) => {
     e.preventDefault();
